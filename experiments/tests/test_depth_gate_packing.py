@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from olmo.data.dynamic_packer import EXAMPLE_SUBSEGMENT_INCREMENT
@@ -7,16 +8,16 @@ from olmo.models.molmoact2.molmoact2 import MolmoAct2
 def _gate_and_values(values, depth_mask, valid, subsegment_ids):
     torch.manual_seed(1)
     head = torch.nn.Linear(values.shape[-1], 1)
-    example_ids = MolmoAct2._depth_gate_example_ids(subsegment_ids)
+    members = MolmoAct2._depth_gate_example_members(subsegment_ids, valid)
     gate = MolmoAct2._depth_gate_from_source(
         None,
         head,
         source=values,
         depth_mask=depth_mask,
         encoder_attention_mask=valid,
-        example_members=MolmoAct2._depth_gate_example_members(example_ids),
+        example_members=members,
     )
-    return gate, values * MolmoAct2._depth_gate_scale(gate, depth_mask, example_ids, values)
+    return gate, values * MolmoAct2._depth_gate_scale(gate, depth_mask, members, values)
 
 
 def test_packed_examples_get_the_gate_they_get_alone():
@@ -41,6 +42,28 @@ def test_packed_examples_get_the_gate_they_get_alone():
     torch.testing.assert_close(gated[0], torch.cat([alone[0][1], alone[1][1]], dim=1)[0])
     torch.testing.assert_close(gated[1, : lengths[2]], alone[2][1][0])
 
-    members = MolmoAct2._depth_gate_example_members(MolmoAct2._depth_gate_example_ids(torch.cat([ids0, ids1])))
+    members = MolmoAct2._depth_gate_example_members(torch.cat([ids0, ids1]), None)
     expected_mean = torch.stack([single[0, 0] for single, _ in alone]).mean()
     torch.testing.assert_close(MolmoAct2._mean_depth_gate([gate, gate], members), expected_mean)
+
+
+INC = EXAMPLE_SUBSEGMENT_INCREMENT
+
+
+@pytest.mark.parametrize("with_mask", [True, False])
+@pytest.mark.parametrize(
+    ("subsegment_ids", "slots", "expected_mean"),
+    [
+        pytest.param([[0, 0, 0, -1], [-1, -1, -1, -1]], [[True], [False]], 0.1, id="row-of-padding"),
+        pytest.param([[0, 0, INC, INC], [INC, INC, -1, -1]], [[True, True], [False, True]], 0.3, id="missing-first-example"),
+        pytest.param([[-1, -1], [-1, -1]], [[False], [False]], 0.0, id="only-padding"),
+    ],
+)
+def test_padding_belongs_to_no_example(subsegment_ids, slots, expected_mean, with_mask):
+    subsegment_ids = torch.tensor(subsegment_ids)
+    members = MolmoAct2._depth_gate_example_members(subsegment_ids, subsegment_ids >= 0 if with_mask else None)
+    # Unused slots hold 0.9, which must not reach the mean.
+    gate = torch.where(torch.tensor(slots), torch.tensor([[0.1, 0.4], [0.9, 0.4]])[:, : len(slots[0])], 0.9)
+
+    assert members.any(dim=1).tolist() == slots
+    torch.testing.assert_close(MolmoAct2._mean_depth_gate([gate, gate], members), torch.tensor(expected_mean))

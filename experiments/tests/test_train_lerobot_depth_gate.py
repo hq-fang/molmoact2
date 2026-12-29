@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 
 import pytest
+from omegaconf import OmegaConf
 
 from launch_scripts.train_lerobot import _apply_depth_gate_args, get_model
 from olmo.models.molmoact2.molmoact2 import MolmoAct2Config
+from olmo.preprocessing.multicrop_preprocessor import MultiCropConfig
 
 
 def _args(gate=None, per_layer=None, init_bias=None):
@@ -46,3 +48,15 @@ def test_depth_gate_args_only_override_when_given(checkpoint, args, expected):
 def test_per_layer_flag_without_a_gate_is_rejected():
     with pytest.raises(ValueError, match="requires --action_expert_depth_gate=true"):
         _apply_depth_gate_args(MolmoAct2Config(), _args(per_layer=True))
+
+
+def test_local_checkpoint_keeps_its_gate(tmp_path):
+    saved = MolmoAct2Config(
+        action_expert_depth_gate=True,
+        action_expert_depth_gate_per_layer=True,
+        action_expert_depth_gate_init_bias=-2.0,
+    )
+    saved.mm_preprocessor.image = MultiCropConfig()
+    (tmp_path / "model.yaml").write_text(OmegaConf.to_yaml(saved, resolve=True), encoding="utf-8")
+
+    assert _gate(get_model(str(tmp_path), "video")) == (True, True, -2.0)

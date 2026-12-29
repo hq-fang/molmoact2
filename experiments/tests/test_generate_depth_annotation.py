@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -162,20 +163,47 @@ def test_overwrite_keeps_the_data_of_a_foreign_output_folder(tmp_path: Path):
     assert (foreign / "data" / "chunk-000" / "file-000.parquet").exists()
 
 
-def test_default_output_folder_does_not_lead_into_another_source(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("source", ["elsewhere/owner", "depth/external/owner"])
+def test_output_folder_does_not_lead_into_another_source(monkeypatch, tmp_path: Path, source: str):
     monkeypatch.setenv("LEROBOT_DATA_ROOT", str(tmp_path / "lerobot"))
     monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
-    first = _dataset(tmp_path / "elsewhere" / "owner")
+    first = _dataset(tmp_path / source)
     (first / "videos").mkdir()
-    location = resolve_dataset(str(first), None, None)
-    _setup(location.root, location.output_root)
+    _setup(first, tmp_path / "depth" / "owner")
     assert (tmp_path / "depth" / "owner" / "videos").is_symlink()
 
     for name in ("videos", "videos/nested"):
         second = _dataset(tmp_path / "lerobot" / "owner" / name)
-        with pytest.raises(ValueError, match="outside of LEROBOT_DEPTH_DATA_ROOT"):
-            resolve_dataset(str(second), None, None)
+        for output_dir in (None, str(tmp_path / "depth" / "owner" / name)):
+            with pytest.raises(ValueError, match="is a link to"):
+                resolve_dataset(str(second), output_dir, None)
     assert list((first / "videos").iterdir()) == []
+
+
+@pytest.mark.parametrize("folder", ["videos", "data/chunk-000", "meta"])
+def test_output_folder_inside_another_dataset_is_refused(tmp_path: Path, folder: str):
+    other = _dataset(tmp_path / "other")
+    before = (other / "meta" / "info.json").read_text(encoding="utf-8")
+    (other / folder).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "link").symlink_to(other / folder)
+    dataset_root = _dataset(tmp_path / "dataset")
+    for output_dir in (other / folder, other / folder / "new", tmp_path / "link"):
+        with pytest.raises(ValueError, match="lies inside the dataset"):
+            _setup(dataset_root, resolve_dataset(str(dataset_root), str(output_dir), None).output_root)
+    assert (other / "meta" / "info.json").read_text(encoding="utf-8") == before
+    assert [path.name for path in other.rglob("*") if path.is_file()] == ["info.json"]
+
+
+def test_files_that_are_hard_links_are_replaced(tmp_path: Path):
+    dataset_root = _dataset(tmp_path / "dataset")
+    outside = tmp_path / "info.json"
+    outside.write_text("keep", encoding="utf-8")
+    (tmp_path / "output" / "meta").mkdir(parents=True)
+    os.link(outside, tmp_path / "output" / "meta" / "info.json")
+    _setup(dataset_root, tmp_path / "output")
+    assert outside.read_text(encoding="utf-8") == "keep"
+    assert "depth_codes" in json.loads((tmp_path / "output" / "meta" / "info.json").read_text())["features"]
+    assert sorted(path.name for path in (tmp_path / "output").rglob("*")) == ["info.json", "meta"]
 
 
 def test_depth_root_can_be_a_link(monkeypatch, tmp_path: Path):

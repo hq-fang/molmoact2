@@ -176,6 +176,13 @@ def _validate_release_config(model_config: BaseModelConfig, *, add_action_expert
         raise ValueError(f"Expected source model_name='molmoact2' for MolmoAct2 export, got {model_name!r}.")
     if getattr(model_config, "state_format", None) != "discrete":
         raise ValueError("MolmoAct2 HF export supports only state_format='discrete'.")
+    bi_directional_attn = getattr(model_config, "bi_directional_attn", None)
+    if bi_directional_attn != "image_tokens":
+        logger.warning(
+            "This checkpoint was trained with bi_directional_attn=%r, but the exported model lets image tokens "
+            "attend to each other (bi_directional_attn='image_tokens'), so its outputs will differ.",
+            bi_directional_attn,
+        )
     if not add_action_expert:
         return
     if not bool(getattr(model_config, "add_action_expert", False)):

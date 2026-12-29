@@ -72,7 +72,7 @@ import datasets
 import zipfile
 
 from olmo.data.dataset import Dataset, VIDEO_DATA_HOME
-from olmo.data.utils import maybe_download_and_unzip, maybe_download_file
+from olmo.data.utils import extract_tar, maybe_download_and_unzip, maybe_download_file
 
 log = logging.getLogger(__name__)
 
@@ -609,8 +609,7 @@ class Mevis(TrackingDataset):
             assert exists(tar_path), f"[{cls.DATASET_NAME}] Expected {tar_path} after download+unzip, not found."
 
             log.info(f"[{cls.DATASET_NAME}] Extracting {tar_path}...")
-            subprocess.run(["tar", "-xf", tar_path, "-C", join(cls.MEVIS_DIR, data_split),
-                            "--checkpoint=1000", "--checkpoint-action=echo=#%u files extracted"], check=True)
+            extract_tar(tar_path, join(cls.MEVIS_DIR, data_split))
 
             assert exists(frames_root), f"[{cls.DATASET_NAME}] Expected {frames_root} after tar extraction, not found."
 
@@ -740,8 +739,7 @@ class MevisChallenge(Mevis):
             assert exists(tar_path), f"[{cls.DATASET_NAME}] Expected {tar_path} after download+unzip, not found."
 
             log.info(f"[{cls.DATASET_NAME}] Extracting {tar_path}...")
-            subprocess.run(["tar", "-xf", tar_path, "-C", join(cls.MEVIS_DIR, data_split),
-                            "--checkpoint=1000", "--checkpoint-action=echo=#%u files extracted"], check=True)
+            extract_tar(tar_path, join(cls.MEVIS_DIR, data_split))
 
             assert exists(frames_root), f"[{cls.DATASET_NAME}] Expected {frames_root} after tar extraction, not found."
 

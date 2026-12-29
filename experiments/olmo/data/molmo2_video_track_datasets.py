@@ -18,7 +18,7 @@ from olmo.io import (
 from olmo.torch_util import get_global_rank
 
 from olmo.data.dataset import VIDEO_DATA_HOME
-from olmo.data.utils import maybe_download_and_unzip, maybe_download_file
+from olmo.data.utils import extract_tar, maybe_download_and_unzip, maybe_download_file
 from olmo.data.academic_video_track_datasets import (
     _encode_frames_to_video_worker,
     _extract_frames_worker,
@@ -1128,8 +1128,7 @@ class SAVSource(Molmo2TrackVideoSource):
                     raise RuntimeError(
                         f"Missing {video_dir_path} and {tar_file}. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 log.info(f"Extracting {tar_file}...")
-                subprocess.run(["tar", "--warning=no-unknown-keyword", "-xf", tar_file, "-C", cls.VIDEO_HOME,
-                                "--checkpoint=10000", "--checkpoint-action=echo=%c records"], check=True)
+                extract_tar(tar_file, cls.VIDEO_HOME)
 
             # Decode mp4s to frames
             extract_items = []
@@ -1151,8 +1150,7 @@ class SAVSource(Molmo2TrackVideoSource):
         if not exists(tar_file):
             raise RuntimeError(f"Missing {local_frames_dir} and {tar_file}. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
         log.info(f"Extracting {tar_file}...")
-        subprocess.run(["tar", "--warning=no-unknown-keyword", "-xf", tar_file, "-C", cls.VIDEO_HOME,
-                        "--checkpoint=10000", "--checkpoint-action=echo=%c records"], check=True)
+        extract_tar(tar_file, cls.VIDEO_HOME)
 
 class MOSESource(Molmo2TrackVideoSource):
     SOURCE_NAME = 'mose'
@@ -1196,11 +1194,7 @@ class MOSESource(Molmo2TrackVideoSource):
             if not exists(tar_path):
                 raise RuntimeError(f"[{cls.SOURCE_NAME}] Missing {tar_path} after unzipping")
             log.info(f"[{cls.SOURCE_NAME}] Extracting {tar_path}...")
-            subprocess.run(
-                ["tar", "--warning=no-unknown-keyword", "-xzf", tar_path, "-C", release_dir,
-                 "--checkpoint=1000", "--checkpoint-action=echo=%c records"],
-                check=True,
-            )
+            extract_tar(tar_path, release_dir)
 
 
 class MOSEv2Source(Molmo2TrackVideoSource):
@@ -1247,11 +1241,7 @@ class MOSEv2Source(Molmo2TrackVideoSource):
         # Extract train.tar.gz → train/JPEGImages/
         if exists(tar_path):
             log.info(f"[{cls.SOURCE_NAME}] Extracting {tar_path}...")
-            subprocess.run(
-                ["tar", "--warning=no-unknown-keyword", "-xzf", tar_path, "-C", cls.VIDEO_HOME,
-                 "--checkpoint=1000", "--checkpoint-action=echo=%c records"],
-                check=True,
-            )
+            extract_tar(tar_path, cls.VIDEO_HOME)
 
         if not exists(frames_root):
             raise RuntimeError(f"[{cls.SOURCE_NAME}] Frames not found at {frames_root} after download and extraction")
@@ -1885,8 +1875,7 @@ This dataset has two video sources:
                     log.info(f"Found existing tar file at {tar_path}, skipping download.")
 
                 log.info(f"Extracting MammalNet trimmed videos...")
-                subprocess.run(["tar", "-xzf", tar_path, "-C", mammal_dir,
-                                "--checkpoint=10000", "--checkpoint-action=echo=#%u files extracted"], check=True)
+                extract_tar(tar_path, mammal_dir)
 
             cls._check_videos(video_fps_map)
 
@@ -1990,11 +1979,7 @@ class MolmoPointTrackSyn(TrackingDataset):
                 )
 
             log.info(f"[{cls.DATASET_NAME}] Extracting {tar_path}...")
-            subprocess.run(
-                ["tar", "-xf", tar_path, "-C", cls.VIDEO_HOME,
-                 "--checkpoint=1000", "--checkpoint-action=echo=#%u files extracted"],
-                check=True,
-            )
+            extract_tar(tar_path, cls.VIDEO_HOME)
 
             cls._check_videos(video_fps_map)
 

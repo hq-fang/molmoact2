@@ -51,11 +51,16 @@ def _is_extracted(location, url, expected_dir):
 
 
 def extract_tar(path, location):
-    """Extract a tar archive; a member that would land outside of `location` raises an error."""
+    """Extract a tar archive. A member or link that leads outside of `location`, or a hard link, raises an error."""
+    def members(tar_ref):
+        for member in tqdm(tar_ref, desc=f"  {os.path.basename(path)}", unit="file", leave=False):
+            # The filter lets a hard link to a symbolic link of the archive through
+            if member.islnk():
+                raise ValueError(f"{path} contains the hard link {member.name!r}, which is not extracted")
+            yield member
+
     with tarfile.open(path, 'r:*') as tar_ref:
-        members = tar_ref.getmembers()
-        for member in tqdm(members, desc="  Files", unit="file", leave=False):
-            tar_ref.extract(member, location, filter="data")
+        tar_ref.extractall(location, members=members(tar_ref), filter="data")
 
 
 def maybe_download_and_unzip(location, url, expected_dir=None):
@@ -83,7 +88,7 @@ def download_and_unzip(location, url):
         marker.touch()
         with zipfile.ZipFile(download_path, 'r') as zip_ref:
             zip_ref.extractall(location)
-        marker.unlink()
+        marker.unlink(missing_ok=True)
         log.info("Extraction complete!")
 
     finally:
@@ -123,7 +128,7 @@ def download_and_untar(location, url):
             marker = Path(_extraction_marker(location, url))
             marker.touch()
             extract_tar(download_path, location)
-            marker.unlink()
+            marker.unlink(missing_ok=True)
             overall_pbar.update(1)
 
         log.info("Download and extraction complete!")

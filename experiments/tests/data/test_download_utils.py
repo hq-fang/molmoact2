@@ -6,6 +6,7 @@ import pytest
 import requests
 
 from olmo.data import utils
+from olmo.data.molmo2_video_track_datasets import SAVSource
 
 URL = "https://example.org/archive"
 
@@ -25,9 +26,14 @@ def _serve(monkeypatch, *responses):
     return queue
 
 
-def _tar(name, content=b"data"):
+def _tar(name, content=b"data", links=()):
+    """An archive with links, given as (name, type, target), and after them one file."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for link, kind, target in links:
+            member = tarfile.TarInfo(link)
+            member.type, member.linkname = kind, str(target)
+            tar.addfile(member)
         member = tarfile.TarInfo(name)
         member.size = len(content)
         tar.addfile(member, io.BytesIO(content))
@@ -64,6 +70,48 @@ def test_tar_member_outside_of_the_folder_is_refused(name, tmp_path, monkeypatch
     assert not list(tmp_path.rglob("outside.txt"))
 
 
+def _extract(archive, tmp_path):
+    path, data = tmp_path / "archive.tar", tmp_path / "data"
+    path.write_bytes(archive)
+    data.mkdir(exist_ok=True)
+    utils.extract_tar(str(path), str(data))
+    return data
+
+
+@pytest.mark.parametrize("target", ["..", "../outside", "/"])
+def test_tar_link_that_leads_outside_is_refused(target, tmp_path):
+    (tmp_path / "outside").mkdir()
+    with pytest.raises(tarfile.FilterError):
+        _extract(_tar("link/file.txt", links=[("link", tarfile.SYMTYPE, target)]), tmp_path)
+    assert not (tmp_path / "data" / "link").is_symlink()
+    assert list((tmp_path / "outside").iterdir()) == []
+
+
+def test_tar_hard_link_is_refused(tmp_path):
+    links = [("a/link", tarfile.SYMTYPE, "../missing"), ("hard", tarfile.LNKTYPE, "a/link")]
+    with pytest.raises(ValueError, match="hard link 'hard'"):
+        _extract(_tar("file.txt", links=links), tmp_path)
+    assert not (tmp_path / "data" / "hard").is_symlink()
+
+
+def test_tar_link_inside_the_folder_is_kept(tmp_path):
+    data = _extract(_tar("folder/file.txt", links=[("link", tarfile.SYMTYPE, "folder")]), tmp_path)
+    assert (data / "link" / "file.txt").read_bytes() == b"data"
+
+
+def test_two_archives_in_one_folder_stay_inside(tmp_path, monkeypatch):
+    home, outside = tmp_path / "SAV", tmp_path / "outside"
+    home.mkdir()
+    outside.mkdir()
+    monkeypatch.setattr(SAVSource, "VIDEO_HOME", str(home))
+    (home / "sav_000.tar").write_bytes(
+        _tar("sav_train/sav_000/a.txt", links=[("sav_train/extra", tarfile.SYMTYPE, outside)]))
+    (home / "sav_001.tar").write_bytes(_tar("sav_train/extra/file.txt"))
+    with pytest.raises(tarfile.FilterError):
+        SAVSource._prepare_train_frames()
+    assert list(outside.iterdir()) == []
+
+
 @pytest.mark.parametrize("name", ["../outside.txt", "/outside.txt"])
 def test_zip_member_stays_in_the_folder(name, tmp_path, monkeypatch):
     _serve(monkeypatch, _Response(_zip(name)))
@@ -73,7 +121,7 @@ def test_zip_member_stays_in_the_folder(name, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("expected_dir", [None, "folder"])
 @pytest.mark.parametrize(("download", "extract", "archive"), [
-    (utils.maybe_download_and_untar, (tarfile.TarFile, "extract"), _tar("folder/a.txt")),
+    (utils.maybe_download_and_untar, (tarfile.TarFile, "extractall"), _tar("folder/a.txt")),
     (utils.maybe_download_and_unzip, (zipfile.ZipFile, "extractall"), _zip("folder/a.txt")),
 ])
 def test_extraction_that_was_cut_off_is_done_again(download, extract, archive, expected_dir, tmp_path, monkeypatch):

@@ -38,6 +38,10 @@ import threading
 import time
 from typing import Any
 
+# huggingface_hub reads this once, at import. hf-transfer accelerates downloads and is
+# harmless when files are cached.
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
+
 import json_numpy
 import numpy as np
 import torch
@@ -348,8 +352,6 @@ def main() -> None:
         "float16": torch.float16,
         "float32": torch.float32,
     }[args.dtype]
-
-    os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
 
     policy = Policy(
         repo_id=args.repo_id,

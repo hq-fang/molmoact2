@@ -29,6 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import draccus
+from huggingface_hub.errors import RevisionNotFoundError
 
 # LeRobot rejects the deprecated LEROBOT_HOME env var during import. Preserve
 # compatibility with older shells by translating it before importing lerobot modules.
@@ -50,14 +51,13 @@ from lerobot.policies import factory as _policy_factory_registry  # noqa: F401,E
 from lerobot.configs.policies import PreTrainedConfig  # noqa: E402
 from lerobot.configs.types import FeatureType  # noqa: E402
 from lerobot.datasets.lerobot_dataset import LeRobotDataset  # noqa: E402
+from lerobot.datasets.utils import get_repo_versions  # noqa: E402
 from lerobot.policies.factory import make_policy, make_pre_post_processors  # noqa: E402
 from lerobot.policies.molmoact2.configuration_molmoact2 import MolmoAct2Config  # noqa: E402
 from lerobot.processor.normalize_processor import (  # noqa: E402
     NormalizerProcessorStep,
 )
 from lerobot.utils.constants import ACTION  # noqa: E402
-# Imported for its patch of LeRobot's version lookup: datasets without a version tag load from main.
-import olmo.data.lerobot_wrapper  # noqa: F401,E402
 from olmo.extra_tokens import style_uses_depth_output  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -803,6 +803,17 @@ def _plot_trajectory(
     plt.close(fig)
 
 
+def _load_dataset(repo_id: str, **kwargs: Any) -> LeRobotDataset:
+    """Load a dataset; one without a LeRobot version tag comes from its main branch."""
+    try:
+        return LeRobotDataset(repo_id=repo_id, **kwargs)
+    except (RevisionNotFoundError, TypeError):  # huggingface_hub 1.x: LeRobot fails to build the former
+        if get_repo_versions(repo_id):
+            raise
+        log.warning("%s has no version tag, loading its main branch.", repo_id)
+    return LeRobotDataset(repo_id=repo_id, revision="main", **kwargs)
+
+
 def main() -> None:
     args = parse_args()
     args.norm_tag = str(args.norm_tag or "").strip()
@@ -824,8 +835,8 @@ def main() -> None:
     if resolved_root is not None and args.verbose:
         log.info("Using dataset root: %s", resolved_root)
 
-    dataset = LeRobotDataset(
-        repo_id=repo_id,
+    dataset = _load_dataset(
+        repo_id,
         root=resolved_root,
         video_backend=args.video_backend,
     )

@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from lerobot.policies.molmoact2.configuration_molmoact2 import MolmoAct2Config
 
 import scripts.run_open_loop_inference_lerobot as open_loop
@@ -70,10 +72,23 @@ def test_open_loop_molmoact2_config_uses_clean_cuda_graph_field(monkeypatch):
     assert postprocessor is not None
 
 
-def test_open_loop_loads_datasets_without_a_version_tag_from_main(monkeypatch):
-    from lerobot.datasets import lerobot_dataset, utils
+@pytest.mark.parametrize("versions", [[], ["3.0"]])
+def test_open_loop_loads_only_untagged_datasets_from_main(monkeypatch, versions):
+    calls = []
 
-    monkeypatch.setattr(utils, "get_repo_versions", lambda repo_id: [])
+    def fake_dataset(repo_id, revision=None, **kwargs):
+        calls.append(revision)
+        if revision is None:
+            raise TypeError("missing 1 required keyword-only argument: 'response'")
+        return "dataset"
 
-    assert open_loop.LeRobotDataset is lerobot_dataset.LeRobotDataset
-    assert lerobot_dataset.get_safe_version("org/untagged", "v3.0") == "main"
+    monkeypatch.setattr(open_loop, "LeRobotDataset", fake_dataset)
+    monkeypatch.setattr(open_loop, "get_repo_versions", lambda repo_id: versions)
+
+    if versions:
+        with pytest.raises(TypeError):
+            open_loop._load_dataset("org/dataset", root=None)
+        assert calls == [None]
+    else:
+        assert open_loop._load_dataset("org/dataset", root=None) == "dataset"
+        assert calls == [None, "main"]

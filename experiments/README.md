@@ -430,6 +430,7 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --ft_embedding=added_tokens \
   --add_action_expert=false \
   --action_format=discrete \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --ft_vlm=true \
   --connector_learning_rate=5e-6 \
   --vit_learning_rate=5e-6 \

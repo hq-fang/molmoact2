@@ -26,7 +26,8 @@ Set `LEROBOT_ACTION_FORMAT` to one of {"continuous", "discrete", "both"}:
 - discrete: question/answer text where answer is tokenized action string
 - both: use both continuous flow targets and discrete answer tokens
 Set `LEROBOT_DISCRETE_ACTION_TOKENIZER` to choose the action tokenizer
-(default: "physical-intelligence/fast").
+(required for "discrete" and "both"; `train_lerobot.py` passes
+"allenai/MolmoAct2-FAST-Tokenizer" by default).
 Set `LEROBOT_STATE_FORMAT` to one of {"continuous", "discrete", "both"}:
 - continuous: pass normalized continuous state vectors to the action expert only
 - discrete: serialize normalized state vectors into tokenizer input only

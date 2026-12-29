@@ -6,7 +6,7 @@ The experiments package is organized for release use: training commands are writ
 
 ## Setup
 
-Install the repository in editable mode:
+Install the repository in editable mode. Use Python 3.12 or newer; the LeRobot copy in `lerobot/` does not support older versions:
 
 ```bash
 git clone https://github.com/allenai/molmoact2.git

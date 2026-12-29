@@ -32,6 +32,7 @@ from olmo.extra_tokens import (
     style_uses_action_output,
     style_uses_depth_output,
 )
+from olmo.hf_model.modeling_molmoact2 import _normalize_question_text
 
 from .prompt_utils import build_prompt_fields
 
@@ -1023,7 +1024,8 @@ class MolmoAct2Policy(PreTrainedPolicy):
 
             example_prompt = self._extract_prompt_from_example(example)
             if example_prompt:
-                prompt = example_prompt
+                # Training and the exported model normalize the instruction in the same way.
+                prompt = _normalize_question_text(example_prompt)
 
         normalized_state = None
         if state_seq:

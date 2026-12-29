@@ -1,3 +1,5 @@
+import random
+
 import datasets
 import numpy as np
 import pytest
@@ -60,6 +62,8 @@ def test_tracking_example_is_formatted(task, tmp_path, monkeypatch):
     assert example["video"] == str(tmp_path / "videos" / "train" / "videos" / "clip.mp4")
     assert example["metadata"]["sampler_overrides"]["candidate_sampling_fps"] == [1, 2, 3, 6]
     example["video"] = VideoFrames(np.zeros((3, 50, 100, 3), np.uint8), np.arange(3.0), target_fps=1)
+    # `single_point_track` draws the frame of the given point with `random`; not the last one here
+    random.seed(0)
     formatter = DataFormatter(
         prompt_templates="uber_model_v2", message_format="qwen3", system_prompt="demo_or_style_v2",
         pointing_format="html-v2")

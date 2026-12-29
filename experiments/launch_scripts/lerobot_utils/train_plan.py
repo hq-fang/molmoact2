@@ -230,6 +230,8 @@ def _validate_separate_vlm_dataloader_args(args, data_plan: LeRobotTrainingDataP
         raise ValueError(
             f"Mixture '{args.mixture}' has no LeRobot robot subset, so it cannot use --separate_vlm_dataloader."
         )
+    if not getattr(args, "vlm_data", True):
+        raise ValueError("--separate_vlm_dataloader=true needs the multimodal data that --vlm_data=false leaves out.")
     if not data_plan.vlm_mixture:
         raise ValueError(
             f"Mixture '{args.mixture}' has no non-LeRobot VLM subset, so it cannot use --separate_vlm_dataloader."
@@ -336,7 +338,9 @@ def get_lerobot_training_data_plan(
     style_robot_action: float = 1.0,
     style_robot_depth: float = 0.0,
     style_robot_depth_action: float = 0.0,
+    vlm_data: bool = True,
 ) -> LeRobotTrainingDataPlan:
+    """Datasets and rates of a mixture; `vlm_data=False` leaves out its multimodal part."""
     reset_tag_metadata()
 
     robot_style_mixture = {
@@ -353,7 +357,7 @@ def get_lerobot_training_data_plan(
         ) from exc
 
     plan = _build_robot_only_training_data_plan(name, builder, robot_style_mixture)
-    if name not in MOLMOACT2_VLM_MIXTURES:
+    if not vlm_data or name not in MOLMOACT2_VLM_MIXTURES:
         return plan
 
     vlm_builder, vlm_rate = MOLMOACT2_VLM_MIXTURES[name]

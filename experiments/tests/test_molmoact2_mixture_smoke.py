@@ -1,11 +1,16 @@
+from types import SimpleNamespace
+
 import pytest
 
 from launch_scripts.data_mixtures import TAG_METADATA_BY_TAG
 from launch_scripts.lerobot_utils.train_plan import (
+    _validate_separate_vlm_dataloader_args,
     infer_max_action_dim_from_lerobot_metadata,
     infer_max_action_horizon_from_lerobot_metadata,
 )
 from launch_scripts.train_lerobot import get_lerobot_training_data_plan
+from olmo.data import data_loader
+from olmo.data.data_loader import DataLoaderConfig, DatasetWithArgs, KwargsMixture
 
 
 def _rate_sum(mixture):
@@ -119,3 +124,34 @@ def test_fine_tuning_mixtures_are_robot_only(name):
     assert plan.vlm_mixture is None
     assert plan.vlm_loader_rate is None
     assert plan.combined_mixture == plan.robot_mixture
+
+
+def test_vlm_data_can_be_left_out():
+    plan = get_lerobot_training_data_plan("pre_post_train", vlm_data=False)
+
+    assert plan.vlm_mixture is None
+    assert plan.combined_mixture == plan.robot_mixture
+    args = SimpleNamespace(
+        mixture="pre_post_train", separate_vlm_dataloader=True, vlm_seq_len=4200, vlm_data=False)
+    with pytest.raises(ValueError, match="--vlm_data=false"):
+        _validate_separate_vlm_dataloader_args(args, plan)
+
+
+def test_loader_names_every_dataset_that_is_not_ready(monkeypatch):
+    def get_dataset(name, split):
+        if name != "ready":
+            raise FileNotFoundError(f"no files for {name}\nlong instructions")
+        return [0]
+
+    monkeypatch.setattr(data_loader, "get_dataset_by_name", get_dataset)
+    groups = [
+        KwargsMixture(0.5, [DatasetWithArgs(name) for name in names], names[0])
+        for names in (["ready", "first"], ["second"])
+    ]
+    config = DataLoaderConfig(kwargs_mixture=groups, split="train")
+    with pytest.raises(RuntimeError) as error:
+        config._build_mixture(None)
+    assert "2 datasets" in str(error.value)
+    assert "first: FileNotFoundError: no files for first\n" in str(error.value)
+    assert "second: FileNotFoundError: no files for second" in str(error.value)
+    assert "ready:" not in str(error.value)

@@ -294,12 +294,19 @@ class DataLoaderConfig(BaseConfig):
             lerobot_tag_datasets: Dict[str, int] = {}
             if self.kwargs_mixture:
                 total_rate = {}
+                failed: Dict[str, Exception] = {}
                 for group in self.kwargs_mixture:
                     group_datasets = {}
                     for task in group.datasets:
                         t0 = time.perf_counter()
                         log.info(f"Loading train dataset {task.dataset_name}/{self.split}")
-                        dataset = get_dataset_by_name(task.dataset_name, self.split)
+                        try:
+                            dataset = get_dataset_by_name(task.dataset_name, self.split)
+                        except Exception as e:
+                            # Go on, so that one start names every dataset that is not ready
+                            log.exception(f"Could not load train dataset {task.dataset_name}/{self.split}")
+                            failed[task.dataset_name] = e
+                            continue
                         delta = time.perf_counter() - t0
                         if delta > 1:
                             log.info(f"Dataset {task.dataset_name}/{self.split} took {delta:0.1f} seconds")
@@ -325,6 +332,12 @@ class DataLoaderConfig(BaseConfig):
                             for name, (ds, r, w) in group_datasets.items()
                         }
                     )
+                if failed:
+                    reasons = "\n".join(
+                        f"  {name}: {type(e).__name__}: {(str(e).splitlines() or [''])[0]}" for name, e in failed.items())
+                    raise RuntimeError(
+                        f"{len(failed)} datasets of the training mixture could not be loaded:\n{reasons}"
+                    ) from next(iter(failed.values()))
             elif self.mixture:
                 for name, rate in self.mixture.items():
                     log.info(f"Loading train dataset {name}/{self.split}")

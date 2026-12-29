@@ -13,7 +13,9 @@ from olmo.data import utils
 from olmo.data.molmo2_video_track_datasets import SAVSource
 
 URL = "https://example.org/archive"
-MODULES = ["academic_video_track_datasets.py", "molmo2_datasets.py", "molmo2_video_track_datasets.py"]
+MODULES = [
+    "academic_image_datasets.py", "academic_video_datasets.py", "academic_video_track_datasets.py", "molmo2_datasets.py",
+    "molmo2_video_track_datasets.py"]
 
 
 class _Response(requests.Response):

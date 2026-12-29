@@ -1,3 +1,5 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a.
+# These are the classes that the training mixtures use, with fixes.
 """Academic video datasets that are part of the Molmo2 training data.
 
 `download` fetches the annotations that are public. Most videos have to be downloaded by hand: the
@@ -10,8 +12,6 @@ import os
 import random
 import subprocess
 import sys
-import tarfile
-import zipfile
 from collections import defaultdict
 from os.path import join, exists
 from pathlib import Path
@@ -21,14 +21,15 @@ import datasets
 import imageio.v3 as iio
 import numpy as np
 import pandas as pd
-import requests
 from huggingface_hub import hf_hub_download, snapshot_download
 from tqdm import tqdm
 
 from olmo import tokenizer
 from olmo.data.dataset import Dataset, DatasetBase, VIDEO_DATA_HOME
 from olmo.data.molmo2_datasets import sample_random_clip
-from olmo.data.utils import maybe_download_and_unzip, maybe_download_file, maybe_download_and_untar
+from olmo.data.utils import (
+    check_output_path, extract_once, maybe_download_and_unzip, maybe_download_file, maybe_download_and_untar
+)
 from olmo.io import list_directory, file_exists, read_file, glob as olmo_glob
 from olmo.torch_util import get_global_rank
 from olmo.util import resource_path, flatten_lists, set_example_style, split_into_groups
@@ -140,21 +141,10 @@ class QVHighlights(DatasetBase):
 
     @classmethod
     def download(cls, n_procs=1):
-        maybe_download_and_untar(cls.data_path, cls.dataset_url)
+        maybe_download_and_untar(cls.data_path, cls.dataset_url, expected_dir="videos")
 
-        if not exists(os.path.join(cls.data_path, "highlight_val_release.jsonl")):
-            response = requests.get(cls.val_json, stream=True)
-            response.raise_for_status()
-            with open(os.path.join(cls.data_path, "highlight_val_release.jsonl"), "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
-
-        if not exists(os.path.join(cls.data_path, "highlight_train_release.jsonl")):
-            response = requests.get(cls.train_json, stream=True)
-            response.raise_for_status()
-            with open(os.path.join(cls.data_path, "highlight_train_release.jsonl"), "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
+        for url in (cls.val_json, cls.train_json):
+            maybe_download_file(url, join(cls.data_path, os.path.basename(url)))
 
     def __init__(self, split, minimum=0.0):
         self.download()
@@ -314,35 +304,24 @@ class LLaVAVideoAcademic(DatasetBase):
 
     @classmethod
     def download(cls, n_procs=1):
-        if not exists(os.path.join(cls.data_path, "README.md")):
-            log.info(f"Downloading LLaVAVideo178K for its academic subsets...")
-            snapshot_download(
-                repo_id="lmms-lab/LLaVA-Video-178K",
-                repo_type="dataset",
-                allow_patterns=["README.md"] + [
-                    f"{config['config_name']}/*" for config in cls.data_subset_config["configs"]],
-                local_dir=cls.data_path,
-                max_workers=n_procs
-            )
-
-            for config_item in cls.data_subset_config.get('configs', []):
-                dir_name = config_item['config_name']
-                dir_path = join(cls.data_path, dir_name)
-
-                for target_file in os.listdir(dir_path):
-                    if "tar.gz" in target_file:
-                        target_file_path = join(dir_path, target_file)
-
-                        with tarfile.open(target_file_path, 'r:*') as tar_ref:
-                            # Get list of members to extract for progress tracking
-                            members = tar_ref.getmembers()
-
-                            # Extract with progress bar
-                            with tqdm(total=len(members), desc="  Files", unit="file", leave=False) as extract_pbar:
-                                for member in members:
-                                    tar_ref.extract(member, dir_path)
-                                    extract_pbar.update(1)
-
+        complete = join(cls.data_path, ".complete")
+        if exists(complete):
+            return
+        log.info(f"Downloading LLaVAVideo178K for its academic subsets...")
+        folders = [config["config_name"] for config in cls.data_subset_config["configs"]]
+        snapshot_download(
+            repo_id="lmms-lab/LLaVA-Video-178K",
+            repo_type="dataset",
+            allow_patterns=["README.md"] + [f"{folder}/*" for folder in folders],
+            local_dir=cls.data_path,
+            max_workers=n_procs
+        )
+        for folder in folders:
+            folder = join(cls.data_path, folder)
+            for name in sorted(os.listdir(folder)):
+                if name.endswith(".tar.gz"):
+                    extract_once(join(folder, name), folder)
+        Path(complete).touch()
 
     def __init__(self, split, answer_type="multi_choice", flat=False, max_per_video=None):
         assert split == "train"
@@ -1312,6 +1291,7 @@ class MomentsInTime(DatasetBase):
                     original_path = join(original_video_dir, row.video_path)
                     renamed_path = join(renamed_video_dir, row.transformed_video_path)
 
+                    check_output_path(renamed_path, renamed_video_dir)
                     # Create label subdirectory if it doesn't exist
                     label_dir = join(renamed_video_dir, label)
                     os.makedirs(label_dir, exist_ok=True)
@@ -1459,7 +1439,7 @@ class Kinetics710(DatasetBase):
         ]
 
         for file_path in required_files:
-            if not exists(resource_path(file_path)):
+            if not file_exists(file_path):
                 raise FileNotFoundError(
                     f"Required file not found: {file_path}. "
                     f"Please follow the instructions on https://github.com/cvdfoundation/kinetics-dataset "
@@ -1701,7 +1681,7 @@ class Youcook2(DatasetBase):
             )
 
         annotations_file = join(cls.home, "youcookii_annotations_trainval.json")
-        if not exists(resource_path(annotations_file)):
+        if not file_exists(annotations_file):
             raise FileNotFoundError(
                 f"Annotations file not found: {annotations_file}\n"
                 "Please download youcookii_annotations_trainval.json"
@@ -2118,7 +2098,7 @@ class Ego4dCachedClips(DatasetBase):
 
         missing_files = []
         for file_path in required_files:
-            if not exists(resource_path(file_path)):
+            if not file_exists(file_path):
                 missing_files.append(file_path)
 
         if missing_files:
@@ -2522,15 +2502,11 @@ class CLEVRER(DatasetBase):
         for split in ["train", "validation", "test"]:
             json_path = join(cls.HOME, f"{split}.json")
             maybe_download_file(cls.QUESTIONS_URL.format(split=split), json_path)
-        # Videos: skip if batch folders already exist (e.g. video_00000-01000)
-        if any(
-            d.startswith("video_") and "-" in d
-            for d in os.listdir(cls.HOME)
-            if os.path.isdir(join(cls.HOME, d))
-        ):
-            return
-        for split in ["train", "validation", "test"]:
-            maybe_download_and_unzip(cls.HOME, cls.VIDEOS_URL.format(split=split))
+        # The first folder of each archive
+        for split, folder in [
+            ("train", "video_00000-01000"), ("validation", "video_10000-11000"), ("test", "video_15000-16000")
+        ]:
+            maybe_download_and_unzip(cls.HOME, cls.VIDEOS_URL.format(split=split), expected_dir=folder)
 
     def __init__(self, split, max_per_video: Optional[int] = None):
         self.max_per_video = max_per_video
@@ -2620,19 +2596,18 @@ class FunQA(DatasetBase):
         for split in ["train", "val", "test"]:
             video_dir = join(cls.HOME, split)
             zip_name = f"{split}.zip"
-            if not exists(video_dir) or not os.listdir(video_dir):
-                zip_path = join(cls.RAW_DIR, zip_name)
-                if not exists(zip_path):
-                    hf_hub_download(
-                        repo_id=cls.HF_REPO,
-                        repo_type="dataset",
-                        filename=f"raw/{zip_name}",
-                        local_dir=cls.HOME,
-                        token=os.environ.get("HF_TOKEN"),
-                    )
-                log.info(f"Extracting {zip_path} to {cls.HOME}...")
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    zf.extractall(cls.HOME)
+            zip_path = join(cls.RAW_DIR, zip_name)
+            if not exists(zip_path):
+                if exists(video_dir) and os.listdir(video_dir):
+                    continue  # put there by hand
+                hf_hub_download(
+                    repo_id=cls.HF_REPO,
+                    repo_type="dataset",
+                    filename=f"raw/{zip_name}",
+                    local_dir=cls.HOME,
+                    token=os.environ.get("HF_TOKEN"),
+                )
+            extract_once(zip_path, cls.HOME)
 
     def __init__(self, split, max_per_video: Optional[int] = None):
         self.max_per_video = max_per_video
@@ -4030,6 +4005,7 @@ class TVQA(DatasetBase):
             clip_key = f"{Path(frames_dir).parent.name}/{Path(frames_dir).name}:{row.ts}"
 
             if generate_clips:
+                check_output_path(frames_dir, self.FRAMES_DIR)
                 try:
                     fps = 3
                     start_frame = int(start * fps) + 1

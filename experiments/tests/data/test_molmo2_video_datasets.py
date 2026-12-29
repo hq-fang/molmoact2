@@ -4,6 +4,7 @@ import random
 import subprocess
 import tarfile
 import zipfile
+from pathlib import Path
 
 import datasets
 import numpy as np
@@ -20,6 +21,7 @@ from olmo.data.get_dataset import (
 )
 from olmo.data.video_loader import VideoFrames
 from olmo.models.molmo.data_formatter import DataFormatter
+from scripts import extract_coin_clips, extract_epic_kitchens_clips
 from scripts.download_datasets import DATASET_GROUPS
 
 
@@ -112,6 +114,61 @@ def test_clevrer_groups_questions(tmp_path, monkeypatch):
     dataset = get_dataset_by_name("clevrer", "train")
     assert [len(dataset.get(i, np.random)["message_list"]) for i in range(len(dataset))] == [6, 6]
     assert dataset.get(1, np.random)["video"] == str(tmp_path / "video_01000-02000" / "video_01002.mp4")
+
+
+def test_clevrer_downloads_questions_and_videos(tmp_path, monkeypatch):
+    cls = academic_video_datasets.CLEVRER
+    monkeypatch.setattr(cls, "HOME", str(tmp_path))
+    first = {"train": 0, "validation": 10000, "test": 15000}
+    urls = []
+
+    def download_file(url, filename):
+        urls.append(url)
+        split = url.rsplit("/", 1)[-1].split(".")[0].replace("video_", "")
+        if url.endswith(".json"):
+            questions = [dict(question="q", answer="yes")]
+            Path(filename).write_text(json.dumps([
+                dict(video_filename=f"video_{first[split]:05d}.mp4", questions=questions)]))
+        else:
+            folder = f"video_{first[split]:05d}-{first[split] + 1000:05d}"
+            with zipfile.ZipFile(filename, "w") as archive:
+                archive.writestr(f"{folder}/video_{first[split]:05d}.mp4", "")
+
+    monkeypatch.setattr(utils, "_download_file", download_file)
+    for split in first:
+        dataset = get_dataset_by_name("clevrer", split)
+        assert Path(dataset.get(0, np.random)["video"]).exists()
+    assert len(urls) == 6
+
+
+def test_llava_archives_are_extracted_when_the_first_try_was_cut_off(tmp_path, monkeypatch):
+    cls = academic_video_datasets.LLaVAVideoAcademic
+    monkeypatch.setattr(cls, "data_path", str(tmp_path))
+    folders = [config["config_name"] for config in cls.data_subset_config["configs"]]
+
+    def snapshot(**kwargs):
+        assert kwargs["allow_patterns"] == ["README.md"] + [f"{folder}/*" for folder in folders]
+        (tmp_path / "README.md").touch()
+        for folder in folders:
+            (tmp_path / folder).mkdir(exist_ok=True)
+            with tarfile.open(tmp_path / folder / "videos.tar.gz", "w:gz") as tar:
+                tar.addfile(tarfile.TarInfo("video.mp4"))
+
+    monkeypatch.setattr(academic_video_datasets, "snapshot_download", snapshot)
+    with monkeypatch.context() as context:
+        context.setattr(tarfile.TarFile, "extractall", lambda *args, **kwargs: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            cls.download()
+    cls.download()
+    assert all((tmp_path / folder / "video.mp4").exists() for folder in folders)
+
+
+def test_kinetics_names_the_source_of_a_missing_file(tmp_path, monkeypatch):
+    cls = academic_video_datasets.Kinetics710
+    monkeypatch.setattr(cls, "root_path", str(tmp_path))
+    (tmp_path / "kinetics_corrupt.parquet").touch()
+    with pytest.raises(FileNotFoundError, match="follow the instructions on https://"):
+        cls.download()
 
 
 def test_epic_kitchens_extracts_clips_before_listing_the_missing_ones(tmp_path, monkeypatch):
@@ -333,3 +390,41 @@ def test_masks_are_not_written_through_a_link(tmp_path, monkeypatch):
     assert list(outside.iterdir()) == []
     precompute("other")
     assert json.loads((masks / "other" / "query.json").read_text()) == {"0": ["rle"]}
+
+
+def test_moments_in_time_label_that_leads_outside_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(academic_video_datasets.MomentsInTime, "video_dir", str(tmp_path / "raw"))
+    (tmp_path / "raw" / "train-videos").mkdir(parents=True)
+    pd.DataFrame([dict(label="../../outside", video_path="a.mp4")]).to_csv(tmp_path / "raw" / "train.csv")
+    with pytest.raises(ValueError, match="leads out of"):
+        academic_video_datasets.MomentsInTime.download()
+    assert not (tmp_path / "outside").exists()
+
+
+def test_clip_scripts_refuse_names_that_lead_outside(tmp_path, monkeypatch):
+    for folder in ("videos/P01/videos", "coin/videos"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "outside.MP4").touch()
+    row = dict(participant_id="P01", video_id="../../../outside", start_timestamp="00:00:01", stop_timestamp="00:00:02")
+    with pytest.raises(ValueError, match="leads out of"):
+        extract_epic_kitchens_clips.extract_clip(row, str(tmp_path / "videos"), str(tmp_path / "clips" / "P01"))
+
+    (tmp_path / "coin" / "outside.mp4").touch()
+    (tmp_path / "coin" / "COIN.json").write_text(json.dumps(
+        dict(database={"../outside": dict(annotation=[dict(segment=[1, 2])])})))
+    monkeypatch.setattr("sys.argv", ["extract_coin_clips.py", "--coin-dir", str(tmp_path / "coin")])
+    with pytest.raises(ValueError, match="leads out of"):
+        extract_coin_clips.main()
+    assert not list(tmp_path.rglob("outside_*"))
+
+
+def test_tvqa_clip_that_leads_outside_is_refused(tmp_path, monkeypatch):
+    cls = academic_video_datasets.TVQA
+    monkeypatch.setattr(cls, "HOME", str(tmp_path / "TVQA"))
+    monkeypatch.setattr(cls, "FRAMES_DIR", str(tmp_path / "TVQA" / "frames"))
+    monkeypatch.setattr(cls, "download", lambda self: None)
+    (tmp_path / "TVQA" / "frames").mkdir(parents=True)
+    row = dict(show_name="Castle", vid_name="../../../outside", ts="1.0-2.0")
+    (tmp_path / "TVQA" / "tvqa_train.jsonl").write_text(json.dumps(row) + "\n")
+    with pytest.raises(ValueError, match="leads out of"):
+        cls("train")

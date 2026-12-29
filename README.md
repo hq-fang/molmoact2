@@ -197,15 +197,6 @@ Useful flags (both servers):
 - `--cuda-graph` — enables CUDA-graph capture for the action expert (~2× faster per call, ~2 GB extra VRAM). Disabled by default so the server coexists with other GPU workloads.
 - `--no-warmup` — skip the dummy forward pass at startup.
 
-#### bf16 patches
-
-Loading in `bfloat16` is not officially supported by the upstream MolmoAct2 code; each server applies two idempotent patches to the cached `modeling_molmoact2.py` at startup:
-
-1. flow-matching trajectory uses the model dtype instead of hardcoded `float32` (otherwise the action expert errors with `mat1 and mat2 must have the same dtype`),
-2. `_to_array` casts to `float32` before `.numpy()` (numpy has no bf16 dtype).
-
-Both are marked with `# patched_bf16_*` comments and re-applied on every server start, so re-downloading the checkpoint won't break things. Newer snapshot revisions (e.g. YAM) have already fixed both upstream; the server will log "needle not found" warnings, which are harmless.
-
 ### 5. Reach it from the LAN
 
 Bound to `0.0.0.0`, the server is reachable on every interface of this host. Health check:

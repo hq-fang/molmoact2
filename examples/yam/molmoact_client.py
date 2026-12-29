@@ -8,8 +8,8 @@ from an observation:
   protocol. This is the lightweight default.
 * :class:`MolmoActLocal` — loads the checkpoint in-process via ``transformers``
   (no server). The local-policy internals are kept in sync with
-  ``host_server_yam.py``; if the bf16 patch needles or the ``predict_action``
-  signature change there, mirror the change here.
+  ``host_server_yam.py``; if the ``predict_action`` signature changes there,
+  mirror the change here.
 """
 
 from __future__ import annotations
@@ -264,65 +264,11 @@ class MolmoAct(PolicyBase):
 # Local in-process MolmoAct (no HTTP server)
 # ---------------------------------------------------------------------------
 #
-# The `_LocalPolicy`, `_patch_modeling_for_bf16`, and `_to_pil` definitions
-# below are inlined from the sibling `host_server_yam.py` with the FastAPI
-# server bits stripped. Keep this block in sync with that file if the patch
-# needles or the `predict_action` signature change.
+# The `_LocalPolicy` and `_to_pil` definitions below are inlined from the
+# sibling `host_server_yam.py` with the FastAPI server bits stripped. Keep this
+# block in sync with that file if the `predict_action` signature changes.
 
 _local_log = logging.getLogger("molmoact.local")
-
-
-def _patch_modeling_for_bf16(local_dir: str) -> None:
-    """Idempotently rewrite the cached ``modeling_molmoact2.py`` so bf16 works.
-
-    Most current YAM snapshots already ship with these fixes applied
-    upstream — in that case both patches will warn "needle not found" and
-    bf16 inference works regardless. Keep the function around so a redownload
-    of an older snapshot still loads cleanly.
-    """
-    patches = [
-        (
-            "device=device,\n            dtype=torch.float32,\n            generator=generator,",
-            "device=device,\n"
-            "            dtype=source_tensor.dtype,  # patched_bf16_dtype\n"
-            "            generator=generator,",
-            "patched_bf16_dtype",
-        ),
-        (
-            "return value.detach().cpu().numpy().astype(np.float32, copy=False)",
-            "return value.detach().cpu().float().numpy().astype(np.float32, copy=False)  # patched_bf16_to_array",
-            "patched_bf16_to_array",
-        ),
-    ]
-    candidates = [os.path.join(local_dir, "modeling_molmoact2.py")]
-    modules_root = os.path.expanduser(
-        "~/.cache/huggingface/modules/transformers_modules"
-    )
-    if os.path.isdir(modules_root):
-        for sub in os.listdir(modules_root):
-            p = os.path.join(modules_root, sub, "modeling_molmoact2.py")
-            if os.path.isfile(p):
-                candidates.append(p)
-    for path in candidates:
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                src = f.read()
-        except OSError:
-            continue
-        new_src = src
-        applied: List[str] = []
-        for needle, replacement, marker in patches:
-            if marker in new_src:
-                continue
-            if needle not in new_src:
-                _local_log.warning("patch %s: needle not found in %s", marker, path)
-                continue
-            new_src = new_src.replace(needle, replacement, 1)
-            applied.append(marker)
-        if new_src != src:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(new_src)
-            _local_log.info("Applied patches %s in %s", applied, path)
 
 
 def _to_pil(arr: Any):
@@ -350,7 +296,6 @@ class _LocalPolicy:
 
         local_dir = snapshot_download(repo_id=repo_id)
         _local_log.info("Resolved snapshot dir: %s", local_dir)
-        _patch_modeling_for_bf16(local_dir)
 
         _local_log.info("Loading processor")
         self.processor = AutoProcessor.from_pretrained(
@@ -369,21 +314,6 @@ class _LocalPolicy:
         )
         self.device = device
 
-        target_dtype = next(self.model.parameters()).dtype
-
-        def _move_and_cast(
-            inputs: Any, dev: Any, _target: torch.dtype = target_dtype
-        ) -> dict:
-            out: dict = {}
-            for key, value in inputs.items():
-                if torch.is_tensor(value):
-                    value = value.to(dev)
-                    if value.is_floating_point() and value.dtype != _target:
-                        value = value.to(_target)
-                out[key] = value
-            return out
-
-        self.model._move_inputs_to_device = _move_and_cast
         self._lock = threading.Lock()
 
     @torch.inference_mode()

@@ -160,3 +160,46 @@ def test_overwrite_keeps_the_data_of_a_foreign_output_folder(tmp_path: Path):
     foreign = _annotatable(tmp_path / "foreign", ["file-000.parquet"])
     _setup(dataset_root, foreign)
     assert (foreign / "data" / "chunk-000" / "file-000.parquet").exists()
+
+
+def test_default_output_folder_does_not_lead_into_another_source(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LEROBOT_DATA_ROOT", str(tmp_path / "lerobot"))
+    monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
+    first = _dataset(tmp_path / "elsewhere" / "owner")
+    (first / "videos").mkdir()
+    location = resolve_dataset(str(first), None, None)
+    _setup(location.root, location.output_root)
+    assert (tmp_path / "depth" / "owner" / "videos").is_symlink()
+
+    for name in ("videos", "videos/nested"):
+        second = _dataset(tmp_path / "lerobot" / "owner" / name)
+        with pytest.raises(ValueError, match="outside of LEROBOT_DEPTH_DATA_ROOT"):
+            resolve_dataset(str(second), None, None)
+    assert list((first / "videos").iterdir()) == []
+
+
+def test_depth_root_can_be_a_link(monkeypatch, tmp_path: Path):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "depth").symlink_to(tmp_path / "disk")
+    monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
+    dataset_root = _dataset(tmp_path / "dataset")
+    _setup(dataset_root, resolve_dataset(str(dataset_root), None, None).output_root)
+    assert (tmp_path / "disk" / "dataset" / "meta" / "info.json").exists()
+
+
+@pytest.mark.parametrize("link", ["meta", "meta/info.json", "data", "data/chunk-000/file-000.parquet", "README.md"])
+def test_links_in_the_output_folder_are_not_written_through(tmp_path: Path, link: str):
+    dataset_root = _dataset(tmp_path / "dataset")
+    outside = tmp_path / "outside"
+    if link in ("meta", "data"):
+        outside.mkdir()
+    else:
+        outside.write_text("keep", encoding="utf-8")
+    path = tmp_path / "output" / link
+    path.parent.mkdir(parents=True)
+    path.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="is a link to"):
+        _setup(dataset_root, tmp_path / "output")
+
+    assert list(outside.iterdir()) == [] if outside.is_dir() else outside.read_text(encoding="utf-8") == "keep"

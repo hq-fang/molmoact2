@@ -700,7 +700,14 @@ def default_output_root(dataset_root: Path, repo_id: str, output_dir: str | None
         return Path(output_dir).expanduser().resolve()
     depth_root = os.environ.get("LEROBOT_DEPTH_DATA_ROOT")
     if depth_root:
-        return Path(depth_root).expanduser() / str(repo_id)
+        output_root = Path(depth_root).expanduser() / str(repo_id)
+        # The folder "videos" of an annotation is a link to the source, so `owner/videos` can lead into another dataset
+        if not output_root.resolve().is_relative_to(Path(depth_root).expanduser().resolve()):
+            raise ValueError(
+                f"Output folder {output_root} leads to {output_root.resolve()}, outside of LEROBOT_DEPTH_DATA_ROOT; "
+                "choose another --output-dir."
+            )
+        return output_root
     return dataset_root.with_name(f"{dataset_root.name}_depth")
 
 
@@ -775,6 +782,15 @@ def check_output_root(dataset_root: Path, output_root: Path) -> None:
         raise ValueError(f"Output folder {output} lies inside the source dataset; choose another --output-dir.")
 
 
+def check_no_links(output_root: Path) -> None:
+    """Refuse to write through links in the output folder. Only its folder "videos" may be one."""
+    written = [output_root / name for name in ("meta", "data", "README.md", ".lerobot_download_complete")]
+    for path in written:
+        for candidate in (path, *path.rglob("*")):
+            if candidate.is_symlink():
+                raise ValueError(f"{candidate} is a link to {candidate.resolve()}; choose another --output-dir.")
+
+
 def setup_output_dataset(
     dataset_root: Path,
     output_root: Path,
@@ -787,6 +803,7 @@ def setup_output_dataset(
     depth_input_size: int,
 ) -> None:
     check_output_root(dataset_root, output_root)
+    check_no_links(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     meta_src = dataset_root / "meta"
     meta_dst = output_root / "meta"

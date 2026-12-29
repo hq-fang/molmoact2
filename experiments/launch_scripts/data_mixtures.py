@@ -335,25 +335,6 @@ def build_molmoact2_libero() -> Tuple[List[RawMixtureEntry], Dict[str, Dict[str,
     )
 
 
-def build_molmoact2_libero_goal() -> Tuple[List[RawMixtureEntry], Dict[str, Dict[str, object]]]:
-    return build_single_lerobot_mixture(
-        name="libero_goal",
-        tag="libero",
-        repo_ids=["allenai/MolmoAct2-LIBERO-Dataset"],
-        action_key="action",
-        state_keys=["observation.state"],
-        camera_keys=[
-            "observation.images.image",
-            "observation.images.wrist_image",
-        ],
-        normalize_gripper=False,
-        setup_type="single franka robotic arm in libero",
-        control_mode="delta end-effector pose",
-        action_horizon=10,
-        n_action_steps=10,
-    )
-
-
 def build_molmoact2_yam() -> Tuple[List[RawMixtureEntry], Dict[str, Dict[str, object]]]:
     return build_single_lerobot_mixture(
         name="yam",
@@ -393,7 +374,8 @@ MOLMOACT2_LEROBOT_MIXTURES: Dict[str, MixtureBuilder] = {
     "pre_post_train": build_molmoact2_pre_post_train,
     "droid": build_molmoact2_droid,
     "libero": build_molmoact2_libero,
-    "libero_goal": build_molmoact2_libero_goal,
+    # Kept for existing commands: the same data as "libero" (all four suites), not LIBERO-Goal alone.
+    "libero_goal": build_molmoact2_libero,
     "yam": build_molmoact2_yam,
     "so100_so101": build_molmoact2_so100_so101,
 }

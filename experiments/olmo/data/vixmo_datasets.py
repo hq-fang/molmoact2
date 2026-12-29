@@ -2101,8 +2101,6 @@ class VixMoPointsEval(DatasetBase):
                 "label": row["query"],
                 "question": f"How many \"{row['query']}\" are there in the video?", # f'Point to the \"{row["query"]}\" in the video.',
                 "style": "video_point_count",
-                "question": f"How many \"{row['query']}\" are there in the video?", # f'Point to the \"{row["query"]}\" in the video.',
-                "style": "video_point_count",
                 "timestamps": row["timestamps"],
                 "points": norm_points,
                 "metadata": {

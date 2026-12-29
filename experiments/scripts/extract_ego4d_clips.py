@@ -116,11 +116,6 @@ def extract_clip(video_path, start_time, end_time, output_path):
         return None
 
 
-def get_video_hash(video_path):
-    """Get a hash of the video path for consistent sharding."""
-    return hashlib.md5(video_path.encode()).hexdigest()
-
-
 def process_video_clips(video_data, output_path, max_workers=4):
     """
     Process all clips for a single video in parallel.

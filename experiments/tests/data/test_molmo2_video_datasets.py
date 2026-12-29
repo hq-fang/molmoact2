@@ -1,5 +1,6 @@
 import json
 import random
+import tarfile
 import zipfile
 
 import datasets
@@ -7,7 +8,7 @@ import numpy as np
 import pytest
 
 from launch_scripts.sft import get_training_mixture
-from olmo.data import academic_video_track_datasets, molmo2_datasets, molmo2_video_track_datasets
+from olmo.data import academic_video_track_datasets, molmo2_datasets, molmo2_video_track_datasets, utils
 from olmo.data.dataset import Dataset
 from olmo.data.get_dataset import (
     MOLMO2_VIDEO_DATASETS, get_dataset_by_name, get_dataset_class_by_name
@@ -180,3 +181,42 @@ def test_video_name_that_leads_out_of_the_folder_is_refused(tmp_path, monkeypatc
         monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path / "home"))
         with pytest.raises(ValueError, match="leads out of"):
             getattr(cls, name)([item])
+
+
+def test_frames_are_not_written_outside_of_the_folder(tmp_path, monkeypatch):
+    for cls in (academic_video_track_datasets.ViCaS, molmo2_video_track_datasets.SAVSource):
+        monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path / "home"))
+        with pytest.raises(ValueError, match="leads out of"):
+            cls._extract_videos_to_frames([dict(video_path="video.mp4", out_folder=str(tmp_path / "frames"))])
+
+
+def test_masks_are_not_written_through_a_link(tmp_path, monkeypatch):
+    home, outside = tmp_path / "MeViS", tmp_path / "outside"
+    masks = home / "valid_u" / "MasksRLE"
+    for folder in (masks, outside, home / "MeViS_release" / "valid_u"):
+        folder.mkdir(parents=True)
+    (home / "MeViS_release" / "valid_u" / "mask_dict.json").write_text('{"7": ["rle"]}')
+    monkeypatch.setattr(academic_video_track_datasets.Mevis, "VIDEO_HOME", str(home))
+
+    def precompute(video):
+        rows = [dict(video=video, qid="query", anno_id=[7])] * 793
+        monkeypatch.setattr(academic_video_track_datasets, "_load_hf_dataset", lambda *args, **kwargs: rows)
+        academic_video_track_datasets.Mevis._precompute_gt_masks_for_split("valid_u")
+
+    (masks / "manual").symlink_to(outside)
+    # An archive cannot add a second link that leads there
+    with tarfile.open(tmp_path / "a.tar", "w") as tar:
+        link = tarfile.TarInfo("video")
+        link.type, link.linkname = tarfile.SYMTYPE, "manual"
+        tar.addfile(link)
+    with pytest.raises(ValueError, match="'video', which is a link"):
+        utils.extract_tar(str(tmp_path / "a.tar"), str(masks))
+    assert [path.name for path in masks.iterdir()] == ["manual"]
+
+    (masks / "video").symlink_to("manual")
+    for name in ("manual", "video"):
+        with pytest.raises(ValueError, match="leads out of"):
+            precompute(name)
+    assert list(outside.iterdir()) == []
+    precompute("other")
+    assert json.loads((masks / "other" / "query.json").read_text()) == {"0": ["rle"]}

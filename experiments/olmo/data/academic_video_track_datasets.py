@@ -72,7 +72,8 @@ import datasets
 
 from olmo.data.dataset import Dataset, VIDEO_DATA_HOME
 from olmo.data.utils import (
-    check_output_path, extract_once, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file
+    check_output_path, extract_once, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file,
+    write_json
 )
 
 log = logging.getLogger(__name__)
@@ -665,10 +666,7 @@ class Mevis(TrackingDataset):
                 anno_id = str(anno_id) # mask_dict keys are strings
                 mask_annot[mask_idx] = mask_dict[anno_id]
 
-            check_output_path(query_output, output_dir)
-            os.makedirs(join(output_dir, video_id), exist_ok=True)
-            with open(query_output, 'w') as f:
-                json.dump(mask_annot, f)
+            write_json(mask_annot, query_output, output_dir)
             n_encoded += 1
 
         log.info(f"Precomputed GT masks: {n_encoded} new, {n_skipped} already exist, out of {len(hf_queries)} queries.")
@@ -852,10 +850,7 @@ class RefYoutubeVOS(TrackingDataset):
             
             assert len(mask_id) == 1
             mask_annot = {mask_id[0]: rle_masks}
-            check_output_path(query_output, output_dir)
-            os.makedirs(join(output_dir, video_id), exist_ok=True)
-            with open(query_output, 'w') as f:
-                json.dump(mask_annot, f)
+            write_json(mask_annot, query_output, output_dir)
             n_encoded += 1
 
         log.info(f"Precomputed GT masks: {n_encoded} new, {n_skipped} already exist, out of {len(hf_queries)} queries.")
@@ -970,10 +965,7 @@ class RefDavis17(TrackingDataset):
                     rle_masks.append(rle)
                 mask_annot[mid] = rle_masks
 
-            check_output_path(query_output, output_dir)
-            os.makedirs(join(output_dir, video_name), exist_ok=True)
-            with open(query_output, 'w') as f:
-                json.dump(mask_annot, f)
+            write_json(mask_annot, query_output, output_dir)
             n_encoded += 1
 
         log.info(f"Precomputed GT masks: {n_encoded} new, {n_skipped} already exist, out of {len(hf_queries)} queries.")
@@ -1096,10 +1088,7 @@ class ReasonVOS(TrackingDataset):
 
             assert len(obj_ids) == 1, f"Expected single obj_id for ReasonVOS, got {obj_ids}"
             mask_annot = {obj_ids[0]: rle_masks}
-            check_output_path(query_output, output_dir)
-            os.makedirs(join(output_dir, video_id), exist_ok=True)
-            with open(query_output, 'w') as f:
-                json.dump(mask_annot, f)
+            write_json(mask_annot, query_output, output_dir)
             n_encoded += 1
 
         log.info(f"Precomputed GT masks: {n_encoded} new, {n_skipped} already exist, out of {len(ds)} queries.")
@@ -1298,6 +1287,8 @@ class ViCaS(TrackingDataset):
     @classmethod
     def _extract_videos_to_frames(cls, work_items, n_procs=1):
         """Extract videos to frames, optionally in parallel."""
+        for item in work_items:
+            check_output_path(item['out_folder'], cls.VIDEO_HOME)
         if not work_items:
             log.info("No videos to extract.")
             return

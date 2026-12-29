@@ -798,6 +798,8 @@ class Molmo2TrackVideoSource:
     @classmethod
     def _extract_videos_to_frames(cls, work_items, n_procs=1):
         """Extract videos to frames, optionally in parallel."""
+        for item in work_items:
+            check_output_path(item['out_folder'], cls.VIDEO_HOME)
         if not work_items:
             log.info("No videos to extract.")
             return
@@ -1675,6 +1677,7 @@ class SeaDronesSeeSource(Molmo2TrackVideoSource):
             vid_dir = join(frames_root, vid_name)
             if exists(vid_dir):
                 continue
+            check_output_path(vid_dir, frames_root)
             os.makedirs(vid_dir, exist_ok=True)
 
             frames.sort(key=lambda x: x['frame_index'])

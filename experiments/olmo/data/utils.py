@@ -1,5 +1,6 @@
 # From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with checks added to the downloads.
 import hashlib
+import json
 import logging
 import multiprocessing
 import os
@@ -88,9 +89,9 @@ def _extract(unpack, path, location, name):
 def _unpack_tar(path, location):
     def members(tar_ref):
         for member in tqdm(tar_ref, desc=f"  {os.path.basename(path)}", unit="file", leave=False):
-            # The filter lets a hard link to a symbolic link of the archive through
-            if member.islnk():
-                raise ValueError(f"{path} contains the hard link {member.name!r}, which is not extracted")
+            # A link that is fine in the archive can lead anywhere through a link that is already in the data folder
+            if not (member.isfile() or member.isdir()):
+                raise ValueError(f"{path} contains {member.name!r}, which is a link or a special file")
             yield member
 
     with tarfile.open(path, 'r:*') as tar_ref:
@@ -104,7 +105,7 @@ def _unpack_zip(path, location):
 
 
 def extract_tar(path, location, name=None):
-    """Extract a tar archive. A member or link that leads outside of `location`, or a hard link, raises an error.
+    """Extract a tar archive. A link, or a member that leads outside of `location`, raises an error.
 
     Files that exist in `location` are not replaced.
     """
@@ -112,7 +113,10 @@ def extract_tar(path, location, name=None):
 
 
 def extract_zip(path, location, name=None):
-    """Extract a zip archive, whose members all end up below `location`. Files that exist there are not replaced."""
+    """Extract a zip archive, whose members all end up below `location` and never as links.
+
+    Files that exist in `location` are not replaced.
+    """
     _extract(_unpack_zip, path, location, name)
 
 
@@ -127,9 +131,20 @@ def extract_once(archive, location):
 
 
 def check_output_path(path, root):
-    """Raise an error when `path`, which holds names from an annotation file, does not lie below `root`."""
-    if not Path(os.path.abspath(path)).is_relative_to(os.path.abspath(root)):
+    """Raise an error when a file written to `path` would not lie below `root`, by its name or through links.
+
+    `path` holds names from an annotation file. `root` itself may be a link.
+    """
+    if not Path(path).resolve().is_relative_to(Path(root).resolve()):
         raise ValueError(f"The output path {path} leads out of {root}")
+
+
+def write_json(data, path, root):
+    """Write `data` to `path`, which holds names from an annotation file and must lie below `root`."""
+    check_output_path(path, root)
+    os.makedirs(dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(data, f)
 
 
 def maybe_download_and_unzip(location, url, expected_dir=None):

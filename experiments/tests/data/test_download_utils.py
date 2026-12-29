@@ -1,6 +1,7 @@
 import io
 import os
 import re
+import stat
 import tarfile
 import zipfile
 from pathlib import Path
@@ -82,25 +83,24 @@ def _extract(archive, tmp_path):
     return data
 
 
-@pytest.mark.parametrize("target", ["..", "../outside", "/"])
-def test_tar_link_that_leads_outside_is_refused(target, tmp_path):
+@pytest.mark.parametrize("kind", [tarfile.SYMTYPE, tarfile.LNKTYPE])
+@pytest.mark.parametrize("target", ["..", "../outside", "/", "folder", "folder/file.txt"])
+def test_tar_link_is_refused(kind, target, tmp_path):
     (tmp_path / "outside").mkdir()
-    with pytest.raises(tarfile.FilterError):
-        _extract(_tar("link/file.txt", links=[("link", tarfile.SYMTYPE, target)]), tmp_path)
-    assert not (tmp_path / "data" / "link").is_symlink()
+    with pytest.raises(ValueError, match="'link', which is a link"):
+        _extract(_tar("link/file.txt", links=[("link", kind, target)]), tmp_path)
+    assert list((tmp_path / "data").iterdir()) == []
     assert list((tmp_path / "outside").iterdir()) == []
 
 
-def test_tar_hard_link_is_refused(tmp_path):
-    links = [("a/link", tarfile.SYMTYPE, "../missing"), ("hard", tarfile.LNKTYPE, "a/link")]
-    with pytest.raises(ValueError, match="hard link 'hard'"):
-        _extract(_tar("file.txt", links=links), tmp_path)
-    assert not (tmp_path / "data" / "hard").is_symlink()
-
-
-def test_tar_link_inside_the_folder_is_kept(tmp_path):
-    data = _extract(_tar("folder/file.txt", links=[("link", tarfile.SYMTYPE, "folder")]), tmp_path)
-    assert (data / "link" / "file.txt").read_bytes() == b"data"
+def test_zip_link_becomes_a_plain_file(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as archive:
+        member = zipfile.ZipInfo("link")
+        member.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(member, "/")
+    utils.extract_zip(str(tmp_path / "a.zip"), str(tmp_path / "data"))
+    assert not (tmp_path / "data" / "link").is_symlink()
+    assert (tmp_path / "data" / "link").read_text() == "/"
 
 
 def test_two_archives_in_one_folder_stay_inside(tmp_path, monkeypatch):
@@ -111,7 +111,7 @@ def test_two_archives_in_one_folder_stay_inside(tmp_path, monkeypatch):
     (home / "sav_000.tar").write_bytes(
         _tar("sav_train/sav_000/a.txt", links=[("sav_train/extra", tarfile.SYMTYPE, outside)]))
     (home / "sav_001.tar").write_bytes(_tar("sav_train/extra/file.txt"))
-    with pytest.raises(tarfile.FilterError):
+    with pytest.raises(ValueError, match="is a link"):
         SAVSource._prepare_train_frames()
     assert list(outside.iterdir()) == []
 
@@ -201,8 +201,12 @@ def test_archives_are_only_unpacked_by_the_checked_functions():
     assert found == {("molmo2_datasets.py", 'with zipfile.ZipFile(zip_path, "r") as zf:')}
 
 
-@pytest.mark.parametrize("name", ["../video", "/video"])
+@pytest.mark.parametrize("name", ["../video", "/video", "linked/video", "linked/new/video", "dangling"])
 def test_output_path_outside_of_the_folder_is_refused(name, tmp_path):
+    (tmp_path / "disk").mkdir()
+    (tmp_path / "videos").symlink_to(tmp_path / "disk")  # the root itself may be a link
+    (tmp_path / "disk" / "linked").symlink_to(tmp_path)
+    (tmp_path / "disk" / "dangling").symlink_to(tmp_path / "missing")
     with pytest.raises(ValueError, match="leads out of"):
         utils.check_output_path(os.path.join(tmp_path / "videos", name), tmp_path / "videos")
     utils.check_output_path(tmp_path / "videos" / "folder" / "video.mp4", tmp_path / "videos")

@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Sequence
 
 from launch_scripts.data_mixtures import (
     MOLMOACT2_LEROBOT_MIXTURES,
+    MOLMOACT2_VLM_MIXTURES,
     TAG_METADATA_BY_TAG,
     is_lerobot_tag,
     reset_tag_metadata,
@@ -292,6 +293,9 @@ def get_training_mixture(submixture):
 def _validate_raw_mixture_family(raw_mixture, *, expect_lerobot: bool, label: str) -> None:
     for mixture_name, datasets, _rate in raw_mixture:
         for dataset_name in datasets:
+            dataset_name = getattr(dataset_name, "dataset_name", dataset_name)
+            if isinstance(dataset_name, tuple):
+                dataset_name = dataset_name[0]
             is_lerobot_dataset = str(dataset_name).startswith("lerobot:")
             if is_lerobot_dataset != expect_lerobot:
                 expected_family = "LeRobot" if expect_lerobot else "non-LeRobot"
@@ -348,7 +352,23 @@ def get_lerobot_training_data_plan(
             f"Unknown LeRobot mixture '{name}'. Supported mixtures: {supported}."
         ) from exc
 
-    return _build_robot_only_training_data_plan(name, builder, robot_style_mixture)
+    plan = _build_robot_only_training_data_plan(name, builder, robot_style_mixture)
+    if name not in MOLMOACT2_VLM_MIXTURES:
+        return plan
+
+    vlm_builder, vlm_rate = MOLMOACT2_VLM_MIXTURES[name]
+    raw_vlm_mixture = vlm_builder()
+    _validate_raw_mixture_family(raw_vlm_mixture, expect_lerobot=False, label="VLM")
+    vlm_mixture = _build_kwargs_mixture_from_raw_mixture(raw_vlm_mixture)
+    return replace(
+        plan,
+        combined_mixture=[
+            *(replace(group, rate=group.rate * (1.0 - vlm_rate)) for group in plan.robot_mixture),
+            *(replace(group, rate=group.rate * vlm_rate) for group in vlm_mixture),
+        ],
+        vlm_mixture=vlm_mixture,
+        vlm_loader_rate=vlm_rate,
+    )
 
 
 

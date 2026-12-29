@@ -88,6 +88,13 @@ The videos of `molmo2_human_qa`, `vixmo_points_oversample` and `molmo_point_trac
 requester-pays bucket, see the pages of `allenai/Molmo2-AskModelAnything`, `allenai/Molmo2-VideoPoint` and
 `allenai/MolmoPoint-TrackAny` on Hugging Face.
 
+The academic image and video questions of the `molmo2` mixture (`olmo/data/academic_image_datasets.py` and
+`olmo/data/academic_video_datasets.py`) also use the public sources of Molmo2. Images are downloaded with the
+annotations. Most videos, and the annotations of ActivityNet, COIN, Charades-STA, EPIC-KITCHENS, Kinetics, Moments
+in Time, NExT-QA, Perception Test, SUTD-TrafficQA and YouCook2, have to be fetched by hand: the command or the
+constructor of the class names the source and the folder. The clip scripts for COIN, EPIC-KITCHENS and Ego4D in
+`scripts/` need `ffmpeg`.
+
 ### Prompts of RoboPoint and RefSpatial
 
 The pointing examples of both datasets use the original question as the prompt and the original points as

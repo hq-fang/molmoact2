@@ -319,8 +319,9 @@ class LLaVAVideoAcademic(DatasetBase):
             snapshot_download(
                 repo_id="lmms-lab/LLaVA-Video-178K",
                 repo_type="dataset",
+                allow_patterns=["README.md"] + [
+                    f"{config['config_name']}/*" for config in cls.data_subset_config["configs"]],
                 local_dir=cls.data_path,
-                local_dir_use_symlinks=False,
                 max_workers=n_procs
             )
 
@@ -732,7 +733,6 @@ class ActivityNet(DatasetBase):
                         continue
 
                     if self.qa_format:
-                        import random
                         question = random.choice(self.templates)
                         msg = dict(
                             question=question,
@@ -878,7 +878,6 @@ class COIN(DatasetBase):
 
         # Extract video segments from full-length source videos using ffmpeg.
         # Uses scripts/extract_coin_clips.py
-        import subprocess
         extract_script = join(os.path.dirname(__file__), "..", "..", "scripts", "extract_coin_clips.py")
         extract_script = os.path.abspath(extract_script)
         if not exists(extract_script):
@@ -959,7 +958,6 @@ class COIN(DatasetBase):
 
                 if self.task in ["caption_clip", "all"]:
                     if self.qa_format:
-                        import random
                         question = random.choice(self.action_templates)
                         msg = dict(
                             question=question,
@@ -1057,10 +1055,28 @@ class EpicKitchens(DatasetBase):
                 "See: https://epic-kitchens.github.io/2026"
             )
 
+        train_csv = join(cls.annotations_path, "EPIC_100_train.csv")
+        if not exists(cls.clips_path):
+            # Call extraction script to generate clips
+            extract_script = join(os.path.dirname(__file__), "..", "..", "scripts", "extract_epic_kitchens_clips.py")
+            extract_script = os.path.abspath(extract_script)
+            if not exists(extract_script):
+                raise FileNotFoundError(f"Epic Kitchens extraction script not found: {extract_script}")
+            cmd = [
+                sys.executable, extract_script,
+                "--annotation-path", train_csv,
+                "--videos-root", cls.home,
+                "--clips-root", cls.clips_path,
+                "--workers", str(n_procs),
+            ]
+            log.info(f"Running Epic Kitchens clip extraction: {' '.join(cmd)}")
+            result = subprocess.run(cmd)
+            if result.returncode != 0:
+                raise RuntimeError(f"Epic Kitchens clip extraction failed with exit code {result.returncode}")
+
         # Auto-generate EPIC_100_train_with_missing.csv if it doesn't exist.
         # The official dataset only ships EPIC_100_train.csv; we add a boolean
         # 'missing' column by checking which clips actually exist on disk.
-        train_csv = join(cls.annotations_path, "EPIC_100_train.csv")
         train_with_missing_csv = join(cls.annotations_path, "EPIC_100_train_with_missing.csv")
         if not exists(train_with_missing_csv) and exists(train_csv):
             log.info("Scanning for missing Epic Kitchens clips to build train_with_missing.csv ...")
@@ -1080,26 +1096,6 @@ class EpicKitchens(DatasetBase):
                 f"Wrote {train_with_missing_csv}: "
                 f"{n_missing} missing out of {len(df)} clips"
             )
-
-        if not exists(cls.clips_path):
-            # Call extraction script to generate clips
-            extract_script = join(os.path.dirname(__file__), "..", "..", "scripts", "extract_epic_kitchens_clips.py")
-            extract_script = os.path.abspath(extract_script)
-            if not exists(extract_script):
-                raise FileNotFoundError(f"Epic Kitchens extraction script not found: {extract_script}")
-            annotation_csv = join(cls.annotations_path, "EPIC_100_train_with_missing.csv")
-            cmd = [
-                sys.executable, extract_script,
-                "--annotation-path", annotation_csv,
-                "--videos-root", cls.home,
-                "--clips-root", cls.clips_path,
-                "--workers", str(n_procs),
-            ]
-            log.info(f"Running Epic Kitchens clip extraction: {' '.join(cmd)}")
-            result = subprocess.run(cmd)
-            if result.returncode != 0:
-                raise RuntimeError(f"Epic Kitchens clip extraction failed with exit code {result.returncode}")
-
 
     def __init__(
         self,
@@ -1719,7 +1715,7 @@ class Youcook2(DatasetBase):
             extensions = {}
             youcook_json = join(cls.home, "youcookii_annotations_trainval.json")
             data = pd.read_json(resource_path(youcook_json))
-            for video_id in data["database"]:
+            for video_id in data["database"].keys():
                 found = None
                 for ext in [".mkv", ".mp4", ".webm"]:
                     vp = join(cls.video_path, f"{video_id}{ext}")
@@ -1912,15 +1908,17 @@ class PerceptionTest(DatasetBase):
             # At least some files exist, nothing to download
             return
 
-        log.info("PerceptionTest requires manual download of annotations and videos.")
-        log.info("Please download the following files and place them in the appropriate directories:")
-        log.info(f"  Validation annotations: mc_question_val/validation-00000-of-00001.parquet -> {cls.home}/mc_question_val/")
-        log.info(f"  Validation videos: -> {cls.home}/videos/")
-        log.info(f"  Test annotations: Test/mc_question/test-00000-of-00001.parquet -> {cls.home}/Test/mc_question/")
-        log.info(f"  Test videos: -> {cls.home}/Test/videos/")
-        log.info(f"  Train annotations: all_train.json -> {cls.home}/")
-        log.info(f"  Train videos: -> {cls.home}/train_videos/")
-        log.info("Dataset available at: https://github.com/google-deepmind/perception_test")
+        raise FileNotFoundError(
+            "PerceptionTest requires manual download of annotations and videos.\n"
+            "Please download the following files and place them in the appropriate directories:\n"
+            f"  Validation annotations: mc_question_val/validation-00000-of-00001.parquet -> {cls.home}/mc_question_val/\n"
+            f"  Validation videos: -> {cls.home}/videos/\n"
+            f"  Test annotations: Test/mc_question/test-00000-of-00001.parquet -> {cls.home}/Test/mc_question/\n"
+            f"  Test videos: -> {cls.home}/Test/videos/\n"
+            f"  Train annotations: mc_question_train.json -> {cls.home}/all_train.json\n"
+            f"  Train videos: -> {cls.home}/train_videos/\n"
+            "Dataset available at: https://github.com/google-deepmind/perception_test"
+        )
 
     def __init__(self, split, flat=False, max_per_video=None):
         self.split = split
@@ -2046,8 +2044,7 @@ class Ego4dCachedClips(DatasetBase):
     regular Ego4d class which processes annotations on-the-fly.
 
     ## Cache files:
-    - **ego4d_cached_train_metadata.jsonl**: Full cached metadata with message_list
-    - **ego4d_cached_train_metadata.parquet**: Same data in parquet format with added columns:
+    - **ego4d_cached_train_metadata.parquet**: Full cached metadata with message_list, and the columns:
       - `uid`: Video UID extracted from clip filename
       - `start`: Start timestamp extracted from clip filename
       - `end`: End timestamp extracted from clip filename
@@ -2078,8 +2075,8 @@ class Ego4dCachedClips(DatasetBase):
         See the Ego4d.download() method documentation for detailed clip extraction instructions.
         Use scripts/extract_ego4d_clips.py to extract clips from full Ego4d videos.
 
-        ### Step 2: Generate metadata JSONL
-        The ego4d_cached_train_metadata.jsonl file should contain one entry per clip:
+        ### Step 2: Generate the metadata
+        The ego4d_cached_train_metadata.parquet file should contain one entry per clip:
         ```json
         {
           "clip": "video_uid_start_end_custom_clip.mp4",
@@ -2101,17 +2098,8 @@ class Ego4dCachedClips(DatasetBase):
         - Cannot be decoded
         - Have duration mismatches
 
-        Mark these clips with "corrupt": true in the JSONL file. The load() method
+        Mark these clips with "corrupt": true in the metadata. The load() method
         will automatically filter them out.
-
-        ### Step 4: Consolidate files
-        If you have a separate corrupt clips file (e.g., corrupt.parquet), use:
-        ```bash
-        python scripts/consolidate_ego4d_metadata.py \\
-            --metadata Ego4d/ego4d_cached_train_metadata.jsonl \\
-            --corrupt Ego4d/corrupt.parquet \\
-            --output Ego4d/ego4d_cached_train_metadata_consolidated.jsonl
-        ```
 
         See: https://ego4d-data.org/ for downloading the original dataset.
         """
@@ -2143,7 +2131,7 @@ class Ego4dCachedClips(DatasetBase):
                 "1. Obtain Ego4d full videos and annotations from https://ego4d-data.org/\n"
                 "2. See Ego4d.load() in olmo/data/academic_video_datasets.py for how clips are determined\n"
                 "3. Use scripts/extract_ego4d_clips.py to extract the clips\n"
-                "4. Generate ego4d_cached_train_metadata.jsonl with 'corrupt' field for each clip\n"
+                "4. Generate ego4d_cached_train_metadata.parquet with 'corrupt' field for each clip\n"
             )
 
         # Verify clips directory exists and has clips
@@ -2176,8 +2164,8 @@ class Ego4dCachedClips(DatasetBase):
         super().__init__(split)
 
     def load(self):
-        ego4d_meta_json_path = join(self.home, "ego4d_cached_train_metadata.jsonl")
-        ego4d_meta = pd.read_json(resource_path(ego4d_meta_json_path), lines=True)
+        ego4d_meta = pd.read_parquet(resource_path(join(self.home, "ego4d_cached_train_metadata.parquet")))
+        ego4d_meta['message_list'] = ego4d_meta['message_list'].apply(list)
 
         # Filter out corrupt clips if 'corrupt' field exists
         if 'corrupt' in ego4d_meta.columns:
@@ -2544,7 +2532,8 @@ class CLEVRER(DatasetBase):
         for split in ["train", "validation", "test"]:
             maybe_download_and_unzip(cls.HOME, cls.VIDEOS_URL.format(split=split))
 
-    def __init__(self, split):
+    def __init__(self, split, max_per_video: Optional[int] = None):
+        self.max_per_video = max_per_video
         assert split in ["train", "validation", "test"], f"Invalid split: {split}"
         self.download()
         super().__init__(split)
@@ -2597,10 +2586,11 @@ class CLEVRER(DatasetBase):
 
             if not msgs:
                 continue
-            data_list.append({
-                "video": video_path,
-                "message_list": msgs,
-            })
+            for group in split_into_groups(msgs, self.max_per_video):
+                data_list.append({
+                    "video": video_path,
+                    "message_list": group,
+                })
         return data_list
 
     def get(self, idx, rng):
@@ -2611,17 +2601,18 @@ class FunQA(DatasetBase):
     """FunQA Video QA dataset"""
     HOME = join(VIDEO_DATA_HOME, "FunQA")
     HF_REPO = "fesvhtr/FunQA"
+    RAW_DIR = join(HOME, "raw")
 
     @classmethod
     def download(cls, n_procs=None):
         os.makedirs(cls.HOME, exist_ok=True)
         # Download all JSON annotation files
         for fname in ["FunQA_train.json", "FunQA_val.json", "FunQA_test.json", "Funqa_mcqa_v1.json"]:
-            if not exists(join(cls.HOME, fname)):
+            if not exists(join(cls.RAW_DIR, fname)):
                 hf_hub_download(
                     repo_id=cls.HF_REPO,
                     repo_type="dataset",
-                    filename=fname,
+                    filename=f"raw/{fname}",
                     local_dir=cls.HOME,
                     token=os.environ.get("HF_TOKEN"),
                 )
@@ -2630,12 +2621,12 @@ class FunQA(DatasetBase):
             video_dir = join(cls.HOME, split)
             zip_name = f"{split}.zip"
             if not exists(video_dir) or not os.listdir(video_dir):
-                zip_path = join(cls.HOME, zip_name)
+                zip_path = join(cls.RAW_DIR, zip_name)
                 if not exists(zip_path):
                     hf_hub_download(
                         repo_id=cls.HF_REPO,
                         repo_type="dataset",
-                        filename=zip_name,
+                        filename=f"raw/{zip_name}",
                         local_dir=cls.HOME,
                         token=os.environ.get("HF_TOKEN"),
                     )
@@ -2643,7 +2634,8 @@ class FunQA(DatasetBase):
                 with zipfile.ZipFile(zip_path, 'r') as zf:
                     zf.extractall(cls.HOME)
 
-    def __init__(self, split):
+    def __init__(self, split, max_per_video: Optional[int] = None):
+        self.max_per_video = max_per_video
         assert split in ["train", "val", "test"], f"Invalid split: {split}"
         self.download()
         super().__init__(split)
@@ -2658,8 +2650,8 @@ class FunQA(DatasetBase):
 
     def load(self):
         video_path = join(self.HOME, self.split)
-        oe_json_path = join(self.HOME, f"FunQA_{self.split}.json")
-        mc_json_path = join(self.HOME, "Funqa_mcqa_v1.json")
+        oe_json_path = join(self.RAW_DIR, f"FunQA_{self.split}.json")
+        mc_json_path = join(self.RAW_DIR, "Funqa_mcqa_v1.json")
 
         with open(resource_path(oe_json_path)) as f:
             oe_data = json.load(f)
@@ -2729,10 +2721,10 @@ class FunQA(DatasetBase):
 
         data_list = []
         for video, msgs in video2msgs.items():
-            if msgs:
+            for group in split_into_groups(msgs, self.max_per_video):
                 data_list.append({
                     "video": video,
-                    "message_list": msgs,
+                    "message_list": group,
                 })
         return data_list
 
@@ -2961,12 +2953,12 @@ class SocialIQ2(DatasetBase):
 
     @classmethod
     def download(cls, n_procs=None):
-        if exists(join(cls.QA_DIR, "qa_train.json")):
-            return
-        os.makedirs(cls.QA_DIR, exist_ok=True)
-        for hf_split, local_name in [("train", "qa_train"), ("validation", "qa_val"), ("test", "qa_test")]:
-            ds = datasets.load_dataset(cls.HF_REPO, split=hf_split)
-            ds.to_json(join(cls.QA_DIR, f"{local_name}.json"))
+        for split in ["train", "val", "test"]:
+            if not exists(join(cls.QA_DIR, f"qa_{split}.json")):
+                hf_hub_download(
+                    repo_id=cls.HF_REPO, repo_type="dataset",
+                    filename=f"qa/qa_{split}.json", local_dir=cls.HOME,
+                )
 
     def __init__(self, split, flat=False):
         assert split in ["train", "val", "test"], f"Invalid split: {split}"
@@ -3117,7 +3109,7 @@ class STAR(DatasetBase):
     FILE_SPLIT_MAP = {"train": "train", "validation": "val", "test": "test"}
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         os.makedirs(cls.HOME, exist_ok=True)
         for file_split in ["train", "val", "test"]:
             json_path = join(cls.HOME, f"STAR_{file_split}.json")
@@ -3276,7 +3268,7 @@ class SportsQA(DatasetBase):
     FIGSHARE_URL = "https://ndownloader.figshare.com/files/57448480"
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         maybe_download_and_unzip(cls.HOME, cls.FIGSHARE_URL, expected_dir="meta-data")
 
     def __init__(self, split, max_per_video=None, flat=False):
@@ -3361,7 +3353,7 @@ class RoadTextVQA(DatasetBase):
     BASE_URL = "http://cvit.iiit.ac.in/images/datasets/RoadTextVQA"
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         for split in ["train", "val", "test"]:
             maybe_download_file(f"{cls.BASE_URL}/{split}.json", join(cls.HOME, f"{split}.json"))
 
@@ -3434,7 +3426,7 @@ class VideoLocalizedNarratives(DatasetBase):
     QA_ZIP_URL = "https://storage.googleapis.com/video-localized-narratives/videoqa.zip"
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         maybe_download_and_unzip(cls.HOME, cls.QA_ZIP_URL, expected_dir="videoqa")
 
     def __init__(self, split, flat=False):
@@ -3502,15 +3494,14 @@ class NewsVideoQA(DatasetBase):
     @classmethod
     def download(cls, n_procs=None):
         data_dir = join(cls.HOME, "final_data_feb_16")
-        if exists(join(data_dir, "json_files", "raw_files", "new_train.json")):
-            return
         os.makedirs(data_dir, exist_ok=True)
         for fname in ["json_files/raw_files/new_train.json",
-                       "json_files\raw_files\new_val.json"]:
-            hf_hub_download(
-                repo_id=cls.HF_REPO, repo_type="dataset",
-                filename=fname, local_dir=data_dir,
-            )
+                       "json_files/raw_files/new_val.json"]:
+            if not exists(join(data_dir, fname)):
+                hf_hub_download(
+                    repo_id=cls.HF_REPO, repo_type="dataset",
+                    filename=fname, local_dir=data_dir,
+                )
 
     def __init__(self, split, flat=False, filter_empty_answers=True):
         assert split in ["train", "val"]
@@ -4160,7 +4151,7 @@ class VideoLocalizedNarrativesCaptionHf(Dataset):
     HF_REPO = "allenai/Molmo2-VideoLocalizedNarrativesCaptionHf"
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         if file_exists(cls.HF_DIR):
             return
         snapshot_download(
@@ -4219,10 +4210,9 @@ class CinepileHf(Dataset):
 
     @classmethod
     def download(cls, n_procs=None):
-        if exists(cls.HF_DIR):
-            return
-        ds = datasets.load_dataset(cls.HF_REPO)
-        ds.save_to_disk(cls.HF_DIR)
+        # The repository holds the output of `save_to_disk`, which `load_dataset` does not read
+        if not exists(join(cls.HF_DIR, "dataset_dict.json")):
+            snapshot_download(repo_id=cls.HF_REPO, repo_type="dataset", local_dir=cls.HF_DIR)
 
     def __init__(self, split, with_subtitle: bool = False):
         assert split in ["train", "test"], f"Invalid split: {split}"

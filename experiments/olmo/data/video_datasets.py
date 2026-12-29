@@ -2436,7 +2436,7 @@ class STAR(DatasetBase):
     video_path = join(VIDEO_DATA_HOME, "Charades/Charades_v1")
 
     @classmethod
-    def download(cls, num_procs=None):
+    def download(cls, n_procs=None):
         # STAR jsons are huge and can take a while to load, so we save a slimmed-down version
         # the only contains the fields we need here for faster startup time
         for split in ["train", "val", "test"]:
@@ -3917,7 +3917,7 @@ class VideoLocalizedNarrativesCaptionHf(Dataset):
         return s
 
     @classmethod
-    def download(cls, num_proc=None):
+    def download(cls, n_procs=None):
         # Build a HF dataset since the raw json files are large and take a long time to load
         hf_dir = join(VIDEO_DATA_HOME, "video-localized-narratives", "hf_dataset")
         if file_exists(hf_dir):
@@ -4301,7 +4301,7 @@ class CinepileHf(Dataset):
     video_path = join(VIDEO_DATA_HOME, "cinepile", "videos")
 
     @classmethod
-    def download(cls, num_proc=None):
+    def download(cls, n_procs=None):
         dataset_dict = {}
         hf_dir = join(VIDEO_DATA_HOME, "cinepile", f"hf_dataset")
         if not dir_is_empty(hf_dir):

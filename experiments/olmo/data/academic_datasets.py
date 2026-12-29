@@ -1656,6 +1656,12 @@ class Tulu3SftFiltered(Dataset):
 
 
 class Tulu4Filtered(Dataset):
+    HF_SOURCE = "allenai/molmo2-tulu4-classified"
+
+    @classmethod
+    def download(cls, n_procs=1):
+        datasets.load_dataset_builder(cls.HF_SOURCE).download_and_prepare()
+
     @classmethod
     def format_messages(cls, parts):
         messages = []
@@ -1683,10 +1689,7 @@ class Tulu4Filtered(Dataset):
         return messages
 
     def __init__(self, split: str, use_code=False, use_puzzles=False, use_reasoning=False, use_non_english=False, max_first_msg_len=4096):
-        self.data = datasets.load_from_disk(
-            join(DATA_HOME, "olmo-3-instruct-sft-no-tools-classified-v3"),
-            keep_in_memory=False
-        )
+        self.data = datasets.load_dataset(self.HF_SOURCE, split=split, keep_in_memory=False)
         def _filter(cls, src, n_tokens, empty_message, has_special_token):
             if empty_message or has_special_token:
                 return False

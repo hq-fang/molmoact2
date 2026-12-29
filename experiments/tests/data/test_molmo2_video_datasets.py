@@ -1,17 +1,22 @@
+import inspect
 import json
 import random
+import subprocess
 import tarfile
 import zipfile
 
 import datasets
 import numpy as np
+import pandas as pd
 import pytest
 
 from launch_scripts.sft import get_training_mixture
-from olmo.data import academic_video_track_datasets, molmo2_datasets, molmo2_video_track_datasets, utils
+from olmo.data import academic_image_datasets, academic_video_datasets, academic_video_track_datasets
+from olmo.data import dataset as dataset_module
+from olmo.data import molmo2_datasets, molmo2_video_track_datasets, utils
 from olmo.data.dataset import Dataset
 from olmo.data.get_dataset import (
-    MOLMO2_VIDEO_DATASETS, get_dataset_by_name, get_dataset_class_by_name
+    MOLMO2_DATASETS, get_dataset_by_name, get_dataset_class_by_name
 )
 from olmo.data.video_loader import VideoFrames
 from olmo.models.molmo.data_formatter import DataFormatter
@@ -40,9 +45,102 @@ def test_download_group_names_resolve(group):
 
 
 def test_public_video_datasets_can_be_downloaded():
-    for name in MOLMO2_VIDEO_DATASETS:
+    for name in MOLMO2_DATASETS:
         download = get_dataset_class_by_name(name).download
         assert download.__func__ is not Dataset.download.__func__, name
+
+
+def test_molmo2_mixture_can_be_downloaded():
+    for name in _mixture_names("molmo2"):
+        download = get_dataset_class_by_name(name).download
+        assert download.__func__ is not Dataset.download.__func__, name
+        inspect.signature(download).bind(n_procs=1)
+
+
+def _hf_rows(monkeypatch, rows):
+    names = []
+
+    def load_dataset(path, name=None, **kwargs):
+        names.append(name)
+        return {"train": datasets.Dataset.from_list(rows)}
+
+    monkeypatch.setattr(datasets, "load_dataset", load_dataset)
+    return names
+
+
+def test_tally_qa_image_path(monkeypatch):
+    monkeypatch.setattr(dataset_module, "DATA_HOME", "/data")
+    question = dict(question="How many?", answer="2", style="tally_qa")
+    _hf_rows(monkeypatch, [
+        {"image": image, "message_list": [question], "metadata/image_id": 4}
+        for image in ("/build/machine/torch_datasets/images/vg/4.jpg", "images/coco/4.jpg")
+    ])
+    dataset = get_dataset_by_name("tally_qa", "train")
+    first, second = [dataset.get(i, np.random) for i in range(2)]
+    assert first == dict(image="/data/images/vg/4.jpg", message_list=[question], metadata=dict(image_id=4))
+    assert second["image"] == "/data/images/coco/4.jpg"
+
+
+def test_a_okvqa_splits(monkeypatch):
+    monkeypatch.setattr(academic_image_datasets, "DATA_HOME", "/data")
+    names = _hf_rows(monkeypatch, [{
+        "image": "images/coco/1.jpg", "metadata/image_id": 1,
+        "message_list": [
+            dict(question=f"q{i}", question_id=f"id{i}", choices=["a", "b"], answer_idx=1,
+                 direct_answers=["b"], difficult_direct_answer=i == 0)
+            for i in range(3)
+        ],
+    }])
+    train = get_dataset_by_name("a_okvqa_da", "train")
+    assert [m["question"] for m in train.get(0, np.random)["message_list"]] == ["q0", "q1", "q2"]
+    validation = get_dataset_by_name("a_okvqa_da", "validation")
+    assert [validation.get(i, np.random)["question"] for i in range(len(validation))] == ["q1", "q2"]
+    choices = get_dataset_by_name("a_okvqa_mc", "validation")
+    assert len(choices) == 3
+    assert choices.get(0, np.random) == dict(
+        image="/data/images/coco/1.jpg", question="q0", options=["a", "b"], answer_idx=1,
+        style="a_okvqa_mc", metadata=dict(image_id=1, example_id="id0"))
+    assert names == ["train", "val", "val"]
+
+
+def test_clevrer_groups_questions(tmp_path, monkeypatch):
+    cls = academic_video_datasets.CLEVRER
+    monkeypatch.setattr(cls, "HOME", str(tmp_path))
+    monkeypatch.setattr(cls, "download", classmethod(lambda cls, n_procs=None: None))
+    questions = [dict(question=f"q{i}", answer="yes") for i in range(12)]
+    (tmp_path / "train.json").write_text(json.dumps([dict(video_filename="video_01002.mp4", questions=questions)]))
+    dataset = get_dataset_by_name("clevrer", "train")
+    assert [len(dataset.get(i, np.random)["message_list"]) for i in range(len(dataset))] == [6, 6]
+    assert dataset.get(1, np.random)["video"] == str(tmp_path / "video_01000-02000" / "video_01002.mp4")
+
+
+def test_epic_kitchens_extracts_clips_before_listing_the_missing_ones(tmp_path, monkeypatch):
+    cls = academic_video_datasets.EpicKitchens
+    home, clips = tmp_path / "epic", tmp_path / "clips"
+    annotations = home / "epic-kitchens-100-annotations"
+    annotations.mkdir(parents=True)
+    monkeypatch.setattr(cls, "home", str(home))
+    monkeypatch.setattr(cls, "clips_path", str(clips))
+    monkeypatch.setattr(cls, "annotations_path", str(annotations))
+    pd.DataFrame([
+        dict(participant_id="P01", video_id=video, start_timestamp="00:00:01.00", stop_timestamp="00:00:02.50",
+             narration="open door")
+        for video in ("P01_01", "P01_02")
+    ]).to_csv(annotations / "EPIC_100_train.csv", index=False)
+
+    def extract(cmd):
+        rows = pd.read_csv(cmd[cmd.index("--annotation-path") + 1])
+        assert len(rows) == 2
+        folder = clips / "P01" / "videos"
+        folder.mkdir(parents=True)
+        (folder / "P01_01_1.000_2.500.mp4").touch()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", extract)
+    cls.download()
+    dataset = get_dataset_by_name("epic_kitchens_qa", "train")
+    assert [dataset.get(i, np.random)["video"] for i in range(len(dataset))] == [
+        str(clips / "P01" / "videos" / "P01_01_1.000_2.500.mp4")]
 
 
 @pytest.mark.parametrize("cls", [
@@ -66,6 +164,21 @@ def test_missing_archive_is_named(name, tmp_path, monkeypatch, caplog):
     with pytest.raises(RuntimeError, match="Missing"):
         cls.download()
     assert cls.MANUAL_DOWNLOAD_INSTRUCTION in caplog.text
+
+
+def test_youcook2_reads_the_published_annotations(tmp_path, monkeypatch):
+    cls = academic_video_datasets.Youcook2
+    monkeypatch.setattr(cls, "home", str(tmp_path))
+    monkeypatch.setattr(cls, "video_path", str(tmp_path / "videos"))
+    (tmp_path / "videos").mkdir()
+    (tmp_path / "videos" / "a.mkv").touch()
+    annotation = dict(subset="training", annotations=[dict(segment=[1, 5], id=0, sentence="cut the onion")])
+    (tmp_path / "youcookii_annotations_trainval.json").write_text(
+        json.dumps(dict(database=dict(a=annotation, b=annotation))))
+    cls.download()
+    dataset = get_dataset_by_name("youcook2_all_qa", "train")
+    videos = {dataset.get(i, np.random)["video"] for i in range(len(dataset))}
+    assert videos == {str(tmp_path / "videos" / "a.mkv")}
 
 
 @pytest.mark.parametrize("task", ["track", "ground", "single_point_track"])

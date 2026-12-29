@@ -100,48 +100,42 @@ class AOkVqa(Dataset):
         for k in ["train", "val", "test"]:
             datasets.load_dataset_builder(cls.HF_SOURCE, name=k).download_and_prepare()
 
-    def __init__(self, split: str, direct_answer, flatten=False):
-        self.data = datasets.load_dataset(self.HF_SOURCE, name=split, keep_in_memory=flatten)["train"]
-        self.direct_answer = direct_answer
-        if flatten:
-            self.data = flatten_list([dict(message_list=[msg]) for msg in ex["message_list"]]
-                                     for ex in self.data)
+    def __init__(self, split: str, direct_answer=False):
+        split = "val" if split == "validation" else split
+        assert split in self.SPLITS
         self.split = split
-        if self.split in ["validation", "test"] and direct_answer:
-            assert flatten
-            self.data = [x for x in self.data if not x["difficult_direct_answer"]]
+        self.direct_answer = direct_answer
+        # Training puts all questions about an image in one example, evaluation has one per question
+        self.flatten = split != "train"
+        self.data = datasets.load_dataset(self.HF_SOURCE, name=split, keep_in_memory=self.flatten)["train"]
+        if self.flatten:
+            self.data = [
+                dict(ex, message_list=[msg]) for ex in self.data for msg in ex["message_list"]
+                if not (direct_answer and msg["difficult_direct_answer"])
+            ]
 
     def __len__(self):
         return len(self.data)
 
-    def get(self, item, rng):
-        example = dict(self.data[item])
-        metadata = {}
-        for k in list(example):
-            if k.startswith("metadata/"):
-                metadata[k[len("metadata/"):]] = example.pop(k)
-        if len(example["message_list"]) == 1:
-            metadata["example_id"] = example["message_list"][0]["question_id"]
-        example["metadata"] = metadata
-        example["image"] = join(DATA_HOME, example["image"])
+    def _format_question(self, msg):
+        if self.direct_answer:
+            return dict(question=msg["question"], answers=msg["direct_answers"], style="a_okvqa_da")
+        out = dict(question=msg["question"], options=msg["choices"], style="a_okvqa_mc")
+        if msg.get("answer_idx") is not None:
+            out["answer_idx"] = msg["answer_idx"]
+        return out
 
-        messages = []
-        for msg in example["message_list"]:
-            if self.direct_answer:
-                msg = dict(
-                    question=msg["question"],
-                    answers=msg["direct_answers"],
-                    style="a_okvqa_da"
-                )
-            else:
-                msg = dict(
-                    question=msg["question"],
-                    options=msg["choices"],
-                    answer_idx=msg.get("answer_idx"),
-                    style="a_okvqa_mc"
-                )
-            messages.append(msg)
-        example["message_list"] = messages
+    def get(self, item, rng):
+        ex = self.data[item]
+        example = dict(
+            image=join(DATA_HOME, ex["image"]),
+            metadata=dict(image_id=ex["metadata/image_id"])
+        )
+        if self.flatten:
+            example.update(self._format_question(ex["message_list"][0]))
+            example["metadata"]["example_id"] = ex["message_list"][0]["question_id"]
+        else:
+            example["message_list"] = [self._format_question(msg) for msg in ex["message_list"]]
         return example
 
 
@@ -191,14 +185,14 @@ class ChartQa(HfDataset):
         return ex
 
 
-class PixmoMulitDocQa(Dataset):
+class PixmoMultiDocQa(Dataset):
+    """Synthetic questions about several pages of a document"""
     PATH = "allenai/Molmo2-SynMultiImageQA"
+    DOC_TYPES = ["chart", "chemical", "circuit", "diagram", "doc", "graphic", "music", "table"]
 
     @classmethod
     def download(cls, n_procs=None):
-        for config_name in ['chart', 'chemical', 'circuit', 'diagram',
-                            'doc', 'graphic', 'music', 'table']:
-            log.info(f"Downloading Cosyn-{config_name} config")
+        for config_name in cls.DOC_TYPES:
             datasets.load_dataset_builder(cls.PATH, config_name).download_and_prepare(num_proc=n_procs)
 
     def __init__(self, doc_type: str, split: str, use_exp=True,
@@ -214,7 +208,7 @@ class PixmoMulitDocQa(Dataset):
                 lambda x: x["num_images"] <= self.max_images,
                 input_columns=["metadata"]
             )
-            logging.info(f"Filtered down to {len(filtered)} {doc_type} of {len(data)} docs with images<={max_images}")
+            log.info(f"Filtered down to {len(filtered)} {doc_type} of {len(data)} docs with images<={max_images}")
             data = filtered
         self.dataset = data
 

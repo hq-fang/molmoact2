@@ -65,56 +65,6 @@ NUM_CAMERAS = 3
 DEFAULT_NUM_STEPS = 10
 
 
-def _patch_modeling_for_bf16(local_dir: str) -> None:
-    """Same idempotent patches as the DROID server. The dtype needle may no
-    longer match newer revisions of `modeling_molmoact2.py` (and will warn
-    rather than fail); `_to_array` is still required for bf16.
-    """
-    patches = [
-        (
-            "device=device,\n            dtype=torch.float32,\n            generator=generator,",
-            "device=device,\n"
-            "            dtype=source_tensor.dtype,  # patched_bf16_dtype\n"
-            "            generator=generator,",
-            "patched_bf16_dtype",
-        ),
-        (
-            "return value.detach().cpu().numpy().astype(np.float32, copy=False)",
-            "return value.detach().cpu().float().numpy().astype(np.float32, copy=False)  # patched_bf16_to_array",
-            "patched_bf16_to_array",
-        ),
-    ]
-    candidates = [os.path.join(local_dir, "modeling_molmoact2.py")]
-    modules_root = os.path.expanduser(
-        "~/.cache/huggingface/modules/transformers_modules"
-    )
-    if os.path.isdir(modules_root):
-        for sub in os.listdir(modules_root):
-            p = os.path.join(modules_root, sub, "modeling_molmoact2.py")
-            if os.path.isfile(p):
-                candidates.append(p)
-    for path in candidates:
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                src = f.read()
-        except OSError:
-            continue
-        new_src = src
-        applied: list[str] = []
-        for needle, replacement, marker in patches:
-            if marker in new_src:
-                continue
-            if needle not in new_src:
-                log.warning("patch %s: needle not found in %s", marker, path)
-                continue
-            new_src = new_src.replace(needle, replacement, 1)
-            applied.append(marker)
-        if new_src != src:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(new_src)
-            log.info("Applied patches %s in %s", applied, path)
-
-
 class Policy:
     """Holds the loaded model + processor and serializes inference calls."""
 
@@ -130,8 +80,6 @@ class Policy:
         # Always resolve to the local snapshot dir so that lookup works.
         local_dir = snapshot_download(repo_id=repo_id)
         log.info("Resolved snapshot dir: %s", local_dir)
-
-        _patch_modeling_for_bf16(local_dir)
 
         log.info("Loading processor")
         # `tokenizer_config.json` ships `extra_special_tokens` as a list, which
@@ -153,25 +101,6 @@ class Policy:
         )
         self.device = device
 
-        # Upstream `_move_inputs_to_device` only moves tensors; it does not
-        # cast floats to the model dtype. With bf16 weights the processor's
-        # fp32 `pixel_values` then trips `mat1 and mat2 must have the same
-        # dtype`. Replace the bound method per-instance.
-        target_dtype = next(self.model.parameters()).dtype
-
-        def _move_and_cast(
-            inputs: Any, dev: Any, _target: torch.dtype = target_dtype
-        ) -> dict[str, Any]:
-            out: dict[str, Any] = {}
-            for key, value in inputs.items():
-                if torch.is_tensor(value):
-                    value = value.to(dev)
-                    if value.is_floating_point() and value.dtype != _target:
-                        value = value.to(_target)
-                out[key] = value
-            return out
-
-        self.model._move_inputs_to_device = _move_and_cast
         # CUDA-graph capture in the action expert is not safe under concurrent
         # calls; coarse-grained serialization is fine at ~5 Hz robot poll.
         self._lock = threading.Lock()

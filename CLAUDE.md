@@ -61,21 +61,13 @@ The MolmoAct2 checkpoints were not released with `bfloat16` or local-snapshot lo
 
 1. **Snapshot-dir loading.** The model's `predict_action` reads `norm_stats.json` from `config._name_or_path`. Loading by repo id leaves that as a non-path string and crashes at inference time. The server always resolves `snapshot_download(repo_id)` and loads from the local directory.
 
-2. **bf16 patches to upstream `modeling_molmoact2.py`.** `_patch_modeling_for_bf16` rewrites the cached `modeling_molmoact2.py` (both in the snapshot dir and in `~/.cache/huggingface/modules/transformers_modules/*/`, which is the copy `trust_remote_code` actually imports) at startup. Two edits, both idempotent and marked with `# patched_bf16_*` comments:
-   - Flow-matching trajectory dtype: hardcoded `torch.float32` → `source_tensor.dtype`.
-   - `_to_array`: cast to fp32 before `.numpy()` because numpy has no bf16 dtype.
+2. **`tokenizer_config.json` ships `extra_special_tokens` as a list.** transformers ≥4.46 expects a dict and crashes with `'list' object has no attribute 'keys'`. `AutoProcessor.from_pretrained(..., extra_special_tokens={})` overrides it; the model code only looks these up via `convert_tokens_to_ids` so the empty dict is safe.
 
-   These re-apply on every server start, so re-downloading the checkpoint won't permanently break things — but if you bump `transformers` or the upstream repo restructures `modeling_molmoact2.py`, the textual needles can stop matching and you'll see "needle not found" warnings.
-
-3. **`tokenizer_config.json` ships `extra_special_tokens` as a list.** transformers ≥4.46 expects a dict and crashes with `'list' object has no attribute 'keys'`. `AutoProcessor.from_pretrained(..., extra_special_tokens={})` overrides it; the model code only looks these up via `convert_tokens_to_ids` so the empty dict is safe.
-
-4. **Per-instance `_move_inputs_to_device` override.** Upstream moves tensors to the device but doesn't cast floats to the model dtype. With bf16 weights the processor's fp32 `pixel_values` then trips `mat1 and mat2 must have the same dtype`. `Policy.__init__` replaces the bound method with a version that casts floating-point tensors to the model dtype after the device move.
-
-5. **Coarse lock around `predict_action`.** Robot clients poll at ~5 Hz and the action-expert CUDA graphs are not safe under concurrent calls — keep the `threading.Lock()` even if it looks unnecessary.
+3. **Coarse lock around `predict_action`.** Robot clients poll at ~5 Hz and the action-expert CUDA graphs are not safe under concurrent calls — keep the `threading.Lock()` even if it looks unnecessary.
 
 ## Conventions for changes
 
 - Each `examples/<embodiment>/host_server_*.py` is the source of truth for its embodiment's `/act` schema, `NORM_TAG`, and state/camera count. New deployments (SO-100/101, LIBERO) should clone the same template into a new sibling directory and override those constants — don't try to multiplex embodiments behind one server.
 - `predict_action`'s mode kwarg differs across checkpoints: the DROID revision uses `action_mode="continuous"` (defaulted), the YAM revision uses `inference_action_mode="continuous"` (required, no default). Each server must use its checkpoint's name — copying the call site verbatim between embodiments will TypeError at warmup.
-- Don't edit the cached `modeling_molmoact2.py` directly — extend `_patch_modeling_for_bf16` so the change survives a cache rebuild. The two textual needles only match the DROID snapshot revision: on DROID, `patched_bf16_dtype` no longer matches but `patched_bf16_to_array` still applies; on YAM, both are already fixed upstream and warn "needle not found" — bf16 inference works regardless. Keep the patch code in place so re-downloads of older snapshots still work.
+- Don't edit the cached `modeling_molmoact2.py`: the released code runs in bf16 as is (it picks the trajectory dtype from the action expert and casts pixels in the vision backbone).
 - `logs/inference_script.py` is the DROID Polymetis client bridge (untracked in this branch). It depends on `pyzed.sl`, `cv2`, `requests`, `json_numpy`, and optionally `pandas` for Excel logging — don't introduce server-only deps into it, and don't assume future contributors will have the file.

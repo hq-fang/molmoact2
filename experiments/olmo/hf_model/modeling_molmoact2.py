@@ -3875,10 +3875,16 @@ class MolmoAct2Model(MolmoAct2PreTrainedModel):
                 device=inputs_embeds.device,
             )
 
-        if position_ids is None and torch.is_tensor(attention_mask) and attention_mask.ndim == 2:
-            # Positions count real tokens only, so that left padding does not shift a row.
+        if (
+            position_ids is None
+            and torch.is_tensor(attention_mask)
+            and attention_mask.ndim == 2
+            and int(attention_mask.shape[1]) > int(cache_position[-1])
+        ):
+            # Positions count real tokens only, so that left padding does not shift a row. The mask can be
+            # longer than the sequence (static cache), so take the entries of the current tokens.
             position_ids = torch.clamp(torch.cumsum(attention_mask.to(torch.long), dim=-1) - 1, min=0)
-            position_ids = position_ids[:, -inputs_embeds.shape[1] :]
+            position_ids = position_ids.index_select(1, cache_position.to(position_ids.device))
 
         if isinstance(attention_mask, dict):
             causal_mask_mapping = attention_mask

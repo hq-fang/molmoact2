@@ -406,9 +406,12 @@ class MolmoAct2Config(PretrainedConfig):
         add_setup_tokens: bool = True,
         add_control_tokens: bool = True,
         norm_stats_filename: str = "norm_stats.json",
+        use_cache: bool = True,
         **kwargs,
     ):
         super().__init__(**kwargs)
+        # Transformers 5 no longer sets this attribute in the base class, and forward() reads it.
+        self.use_cache = use_cache
         if vit_config is None:
             self.vit_config = MolmoAct2VitConfig()
         elif isinstance(vit_config, dict):

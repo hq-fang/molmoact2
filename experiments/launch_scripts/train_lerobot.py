@@ -494,6 +494,7 @@ def main():
         max_action_dim=int(args.max_action_dim),
         discrete_action_tokenizer=args.discrete_action_tokenizer,
     )
+    _validate_depth_style_args(args.action_format, training_data_plan.robot_style_mixture)
     _validate_lerobot_tag_temporal_metadata(
         training_data_plan.robot_mixture,
         tag_metadata_by_tag=TAG_METADATA_BY_TAG,
@@ -512,7 +513,6 @@ def main():
         vlm_loader_rate = None
 
     normalized_style_rates = _normalize_style_sampling_rates(training_data_plan.robot_style_mixture)
-    _validate_depth_style_args(args.action_format, normalized_style_rates)
     os.environ["LEROBOT_STYLE_SAMPLING_RATES"] = json.dumps(normalized_style_rates)
     if not train_mixture:
         raise ValueError("At least one training mixture must be provided.")

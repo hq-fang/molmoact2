@@ -13,6 +13,7 @@ DEFAULT_TAG_ACTION_HORIZON = 50
 DEFAULT_TAG_N_ACTION_STEPS = 25
 RawMixtureEntry = Tuple[str, List[object], float]
 MixtureBuilder = Callable[[], Tuple[List[RawMixtureEntry], Dict[str, Dict[str, object]]]]
+VlmMixtureBuilder = Callable[[], List[RawMixtureEntry]]
 
 
 def reset_tag_metadata() -> None:
@@ -296,6 +297,25 @@ def build_molmoact2_pre_post_train() -> Tuple[List[RawMixtureEntry], Dict[str, D
     return data_mixture, metadata_per_tag
 
 
+def build_molmoact2_vlm_mixture() -> List[RawMixtureEntry]:
+    """Multimodal data that is trained together with the robot data in pretraining and post-training.
+
+    Table 1 of the MolmoAct2 paper: 46% Molmo2-ER data, 46% Molmo2 data and 8% text.
+    The paper names Tulu-3 as the text data; here it is `tulu4`, as in the two lists of `sft.py`.
+    """
+    from launch_scripts.sft import SPATIAL_V4_MIXTURE, molmo2_mixture
+
+    nlp_rate = 0.08
+    mixture: List[RawMixtureEntry] = []
+    for source in (SPATIAL_V4_MIXTURE, molmo2_mixture()):
+        # The text data has its own share, and the few hard-coded answers are not part of the paper's mixture.
+        groups = [group for group in source if group[0] not in {"nlp", "hardcodes"}]
+        total = sum(rate for _, _, rate in groups)
+        mixture.extend((name, datasets, (1.0 - nlp_rate) / 2 * rate / total) for name, datasets, rate in groups)
+    mixture.append(("nlp", ["tulu4"], nlp_rate))
+    return mixture
+
+
 def build_molmoact2_droid() -> Tuple[List[RawMixtureEntry], Dict[str, Dict[str, object]]]:
     return build_single_lerobot_mixture(
         name="droid",
@@ -378,4 +398,9 @@ MOLMOACT2_LEROBOT_MIXTURES: Dict[str, MixtureBuilder] = {
     "libero_goal": build_molmoact2_libero,
     "yam": build_molmoact2_yam,
     "so100_so101": build_molmoact2_so100_so101,
+}
+
+# Mixtures that train multimodal data next to the robot data, and the share of that data in all sampled data.
+MOLMOACT2_VLM_MIXTURES: Dict[str, Tuple[VlmMixtureBuilder, float]] = {
+    "pre_post_train": (build_molmoact2_vlm_mixture, 0.1),
 }

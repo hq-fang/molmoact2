@@ -364,6 +364,65 @@ def get_model(checkpoint, model):
     return model_cfg
 
 
+def molmo2_mixture():
+    pointing_high_res = 0.30
+    point_weight = MessageWeight(weight=0.2, root_length=False, root_subsegments=False)
+    cap_weight = MessageWeight(weight=0.1, root_length=False, root_subsegments=False)
+    video_pointing = [
+        ["vixmo_points_minmax_0_5", 0.4],
+        ["vixmo_points_minmax_6_25", 0.3],
+        ["vixmo_points_minmax_26_60", 0.1],
+        ["academic_points_clip_63s_2fps", 0.2]
+    ]
+    hardcode_weight = 0.0005
+    track_mix = TRACKING_MIXTURE
+    total = np.sum([x[-1] for x in track_mix])
+    track_tasks = []
+    for _, datasets, weight in track_mix:
+        for dataset in datasets:
+            if isinstance(dataset, tuple):
+                dataset, root_size_factor = dataset
+            else:
+                root_size_factor = None
+            track_tasks.append(WeightedDataset(
+                dataset, sampling_rate=float(weight/total), root_size_factor=root_size_factor,
+                message_weight=point_weight
+            ))
+
+    video_pointing_tasks = []
+    for task, weight in video_pointing:
+        video_pointing_tasks.append(WeightedDataset(
+            task, sampling_rate=weight, root_size_factor=1,
+            message_weight=point_weight
+        ))
+
+    return [
+        ["demo", [
+            "pixmo_ask_model_anything",
+            ("pixmo_cap", 100000),
+            "pixmo_cap_qa_as_user_qa",
+            "pixmo_multi_image_qa_multi_only_max5",
+            "molmo2_human_qa",
+            WeightedDataset("vixmo3_top_level_captions_min_3", root_size_factor=None,
+                            sampling_rate=1.5, message_weight=cap_weight),
+        ], 0.15],
+        ["video_academic", VIDEO_ACADEMIC_DATASETS, 0.2],
+        ["image_academic", IMAGE_ACADEMIC_DATASETS, 0.25],
+        ["tracking", track_tasks, 0.15],
+        ["video_pointing", video_pointing_tasks, 0.15],
+        ["image_pointing", [
+            WeightedDataset("pixmo_multi_points", root_size_factor=200000,
+                            message_weight=point_weight, override_p_high_res=pointing_high_res),
+            WeightedDataset("pixmo_points_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
+            WeightedDataset("pixmo_count_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
+            WeightedDataset("pixmo_points_high_freq_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
+            WeightedDataset("cosyn_point", message_weight=point_weight, override_p_high_res=pointing_high_res),
+        ], 0.1],
+        ["nlp", ["tulu4"], 0.1 - hardcode_weight],
+        ["hardcodes", ["molmo2_hardcodes"], hardcode_weight]
+    ]
+
+
 def get_training_mixture(name):
     if name == "debug":
         hardcode_weight = 0.001
@@ -378,66 +437,7 @@ def get_training_mixture(name):
     elif name == "tracking":
         training_mixture = TRACKING_MIXTURE
     elif name == "molmo2":
-        pointing_high_res = 0.30
-        point_weight = MessageWeight(weight=0.2, root_length=False, root_subsegments=False)
-        cap_weight = MessageWeight(weight=0.1, root_length=False, root_subsegments=False)
-        if "no-weight" in name:
-            cap_weight, point_weight = None, None
-        video_pointing = [
-            ["vixmo_points_minmax_0_5", 0.4],
-            ["vixmo_points_minmax_6_25", 0.3],
-            ["vixmo_points_minmax_26_60", 0.1],
-            ["academic_points_clip_63s_2fps", 0.2]
-        ]
-        hardcode_weight = 0.0005
-        academic = IMAGE_ACADEMIC_DATASETS + VIDEO_ACADEMIC_DATASETS
-        max_text_len = None
-        track_mix = TRACKING_MIXTURE
-        total = np.sum([x[-1] for x in track_mix])
-        track_tasks = []
-        for name, datasets, weight in track_mix:
-            for dataset in datasets:
-                if isinstance(dataset, tuple):
-                    dataset, root_size_factor = dataset
-                else:
-                    root_size_factor = None
-                track_tasks.append(WeightedDataset(
-                    dataset, sampling_rate=float(weight/total), root_size_factor=root_size_factor,
-                    message_weight=point_weight
-                ))
-
-        video_pointing_tasks = []
-        for task, weight in video_pointing:
-            video_pointing_tasks.append(WeightedDataset(
-                task, sampling_rate=weight, root_size_factor=1,
-                message_weight=point_weight
-            ))
-
-        training_mixture = [
-            ["demo", [
-                "pixmo_ask_model_anything",
-                ("pixmo_cap", 100000),
-                "pixmo_cap_qa_as_user_qa",
-                "pixmo_multi_image_qa_multi_only_max5",
-                "molmo2_human_qa",
-                WeightedDataset("vixmo3_top_level_captions_min_3", root_size_factor=None,
-                                sampling_rate=1.5, message_weight=cap_weight),
-            ], 0.15],
-            ["video_academic", VIDEO_ACADEMIC_DATASETS, 0.2],
-            ["image_academic", IMAGE_ACADEMIC_DATASETS, 0.25],
-            ["tracking", track_tasks, 0.15],
-            ["video_pointing", video_pointing_tasks, 0.15],
-            ["image_pointing", [
-                WeightedDataset("pixmo_multi_points", root_size_factor=200000,
-                                message_weight=point_weight, override_p_high_res=pointing_high_res),
-                WeightedDataset("pixmo_points_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
-                WeightedDataset("pixmo_count_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
-                WeightedDataset("pixmo_points_high_freq_train", message_weight=point_weight, override_p_high_res=pointing_high_res),
-                WeightedDataset("cosyn_point", message_weight=point_weight, override_p_high_res=pointing_high_res),
-            ], 0.1],
-            ["nlp", ["tulu4"], 0.1 - hardcode_weight],
-            ["hardcodes", ["molmo2_hardcodes"], hardcode_weight]
-        ]
+        training_mixture = molmo2_mixture()
     elif name == "spatial-all-v4":
         training_mixture = SPATIAL_V4_MIXTURE
     elif name.startswith("molmo2_embodied_spatial_mix_"):

@@ -222,6 +222,13 @@ def main():
         ),
     )
     parser.add_argument(
+        "--vlm_data",
+        type=_parse_bool_arg,
+        default=True,
+        metavar="BOOL",
+        help="If false, train on the robot data of the mixture only and leave out its multimodal datasets.",
+    )
+    parser.add_argument(
         "--vlm_seq_len",
         type=int,
         default=None,
@@ -485,6 +492,7 @@ def main():
         style_robot_action=float(args.style_robot_action),
         style_robot_depth=float(args.style_robot_depth),
         style_robot_depth_action=float(args.style_robot_depth_action),
+        vlm_data=args.vlm_data,
     )
     inferred_max_action_horizon = infer_max_action_horizon_from_lerobot_metadata(
         training_data_plan.robot_mixture,

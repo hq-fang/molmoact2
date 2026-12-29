@@ -415,6 +415,30 @@ WANDB_API_KEY="${WANDB_API_KEY:-}" torchrun \
 
 Use `spatial-all-v4` for the spatial-only stage, or `molmo2_embodied_spatial_mix_30`, `molmo2_embodied_spatial_mix_50`, `molmo2_embodied_spatial_mix_70`, and `molmo2_embodied_spatial_mix_90` for general/spatial recovery ablations.
 
+### Multimodal Data of Pretraining and Post-Training
+
+The mixture `pre_post_train` samples 90% robot data and 10% multimodal data, as in the paper. The multimodal part
+is 46% Molmo2-ER data (`spatial-all-v4` in `launch_scripts/sft.py`), 46% Molmo2 data (`molmo2`) and 8% text.
+The text comes from the dataset `tulu4`, as in the two lists of `sft.py`; the table of the paper names Tulu-3 at this place.
+`build_molmoact2_vlm_mixture` in `launch_scripts/data_mixtures.py` lists it with all weights.
+
+- Pretraining mixes both parts in one loader with `--seq_len=4200`.
+- Post-training sets `--separate_vlm_dataloader=true`: robot batches have `--seq_len=2100` and each step takes, with
+  probability 0.1, a multimodal batch with `--vlm_seq_len=4200`.
+- Fine-tuning mixtures hold robot data only.
+
+All datasets of the list have to be prepared under `MOLMO_DATA_DIR` and `SPATIAL_DATA_HOME` before the start. If some
+are missing, the run stops while the loader is built and the error lists them. `--vlm_data=false` trains on the robot
+data only (without `--separate_vlm_dataloader` and `--vlm_seq_len`); to train with a part of the multimodal data, remove
+the other names from the list.
+
+`scripts/download_datasets.py <name>` prepares a dataset or says what to fetch by hand. These 16 names of the Molmo2-ER
+part have no download; their classes in `olmo/data/spatial_datasets.py` show the expected files:
+`clevr_50000`, `grid3d_100000`, `refspatial_choice_250000`, `refspatial_point_80000`, `refspatial_reasoning_250000`,
+`robopoint_detection`, `robopoint_pointing_700000`, `robopoint_qa_250000`, `robovqa_200000`, `sat`,
+`sensenova_si_500000`, `sims_vsi`, `vsi_590k_image_200000`, `vsi_590k_video_300000`, `vst_p_multi_200000`,
+`vst_p_single_200000`.
+
 ### MolmoAct2 Pretraining
 
 ```bash

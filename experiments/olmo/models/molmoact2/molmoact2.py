@@ -1151,45 +1151,6 @@ class MolmoAct2(Molmo2):
             actions.shape[2],
         )
         timesteps_flat = timesteps.reshape(batch_size * num_flow_timesteps)
-        chunk_layer_states_expanded = None
-        chunk_layer_kv_states_expanded = None
-        if chunk_layer_states is not None:
-            chunk_layer_states_expanded = [
-                hidden.unsqueeze(1)
-                .expand(-1, num_flow_timesteps, -1, -1)
-                .reshape(batch_size * num_flow_timesteps, hidden.shape[1], hidden.shape[2])
-                for hidden in chunk_layer_states
-            ]
-        else:
-            assert chunk_layer_kv_states is not None
-            chunk_layer_kv_states_expanded = [
-                (
-                    key.unsqueeze(1)
-                    .expand(-1, num_flow_timesteps, *([-1] * (key.ndim - 1)))
-                    .reshape(batch_size * num_flow_timesteps, *key.shape[1:]),
-                    value.unsqueeze(1)
-                    .expand(-1, num_flow_timesteps, *([-1] * (value.ndim - 1)))
-                    .reshape(batch_size * num_flow_timesteps, *value.shape[1:]),
-                )
-                for key, value in chunk_layer_kv_states
-            ]
-        if chunk_attention_mask is not None:
-            chunk_attention_mask_expanded = (
-                chunk_attention_mask.unsqueeze(1)
-                .expand(-1, num_flow_timesteps, -1)
-                .reshape(batch_size * num_flow_timesteps, chunk_attention_mask.shape[1])
-            )
-        else:
-            chunk_attention_mask_expanded = None
-        if states is not None:
-            expand_shape = (-1, num_flow_timesteps, *([-1] * (states.ndim - 1)))
-            states_expanded = (
-                states.unsqueeze(1)
-                .expand(*expand_shape)
-                .reshape(batch_size * num_flow_timesteps, *states.shape[1:])
-            )
-        else:
-            states_expanded = None
         if action_horizon_is_pad is not None:
             action_attention_mask = (~action_horizon_is_pad.to(device=device, dtype=torch.bool))
             action_attention_mask_expanded = (
@@ -1201,10 +1162,11 @@ class MolmoAct2(Molmo2):
             action_attention_mask_expanded = None
 
         action_expert_kwargs = dict(
-            encoder_kv_states=chunk_layer_kv_states_expanded,
-            encoder_attention_mask=chunk_attention_mask_expanded,
+            # One context per action chunk, shared by its flow samples.
+            encoder_kv_states=chunk_layer_kv_states,
+            encoder_attention_mask=chunk_attention_mask,
             action_attention_mask=action_attention_mask_expanded,
-            state_embeddings=states_expanded,
+            state_embeddings=states,
         )
         try:
             pred_velocity = action_expert(
@@ -1243,8 +1205,8 @@ class MolmoAct2(Molmo2):
         )
         if not torch.isfinite(pred_velocity).all():
             encoder_all_masked = None
-            if chunk_attention_mask_expanded is not None:
-                encoder_all_masked = bool((~chunk_attention_mask_expanded.to(torch.bool)).all(dim=-1).any().item())
+            if chunk_attention_mask is not None:
+                encoder_all_masked = bool((~chunk_attention_mask.to(torch.bool)).all(dim=-1).any().item())
             action_all_masked = None
             if action_attention_mask_expanded is not None:
                 action_all_masked = bool((~action_attention_mask_expanded.to(torch.bool)).all(dim=-1).any().item())
@@ -1254,9 +1216,9 @@ class MolmoAct2(Molmo2):
                 f"actions_finite={bool(torch.isfinite(actions).all().item())}, "
                 f"xt_finite={bool(torch.isfinite(xt_flat).all().item())}, "
                 f"timesteps_finite={bool(torch.isfinite(timesteps_flat).all().item())}, "
-                f"states_present={states_expanded is not None}, "
-                f"state_finite={None if states_expanded is None else bool(torch.isfinite(states_expanded).all().item())}, "
-                f"encoder_mask_present={chunk_attention_mask_expanded is not None}, "
+                f"states_present={states is not None}, "
+                f"state_finite={None if states is None else bool(torch.isfinite(states).all().item())}, "
+                f"encoder_mask_present={chunk_attention_mask is not None}, "
                 f"encoder_any_all_masked={encoder_all_masked}, "
                 f"action_mask_present={action_attention_mask_expanded is not None}, "
                 f"action_any_all_masked={action_all_masked}, "

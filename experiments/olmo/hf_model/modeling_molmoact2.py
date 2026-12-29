@@ -3783,6 +3783,7 @@ class MolmoAct2Model(MolmoAct2PreTrainedModel):
         )[None, None, past_length:current_length, :attention_mask_len]
 
         if token_type_ids is not None and past_length == 0:
+            causal_mask = causal_mask.expand(batch_size, -1, -1, -1).clone()
             image_mask = token_type_ids.to(device=device, dtype=torch.bool)
             can_attend_back = image_mask[:, :, None] & image_mask[:, None, :]
             image_len = min(int(token_type_ids.shape[1]), attention_mask_len)
@@ -3873,6 +3874,11 @@ class MolmoAct2Model(MolmoAct2PreTrainedModel):
                 past_seen_tokens + inputs_embeds.shape[1],
                 device=inputs_embeds.device,
             )
+
+        if position_ids is None and torch.is_tensor(attention_mask) and attention_mask.ndim == 2:
+            # Positions count real tokens only, so that left padding does not shift a row.
+            position_ids = torch.clamp(torch.cumsum(attention_mask.to(torch.long), dim=-1) - 1, min=0)
+            position_ids = position_ids[:, -inputs_embeds.shape[1] :]
 
         if isinstance(attention_mask, dict):
             causal_mask_mapping = attention_mask

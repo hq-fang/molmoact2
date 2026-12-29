@@ -46,7 +46,7 @@ curl http://<host>:8000/act                                                # DRO
 curl http://<host>:8202/act                                                # YAM   health
 ```
 
-Useful server flags: `--dtype {bfloat16,float16,float32}` (default bf16; fp32 needs ~96 GB VRAM), `--device cuda:0`, `--cuda-graph` (~2× faster action expert, +~2 GB VRAM, not safe under concurrent calls), `--no-warmup`.
+Useful server flags: `--dtype {bfloat16,float16,float32}` (default bf16; the model cards report under 16 GB VRAM for bf16 and about 24 GB for fp32), `--device cuda:0`, `--cuda-graph` (~2× faster action expert, +~2 GB VRAM, not safe under concurrent calls), `--no-warmup`.
 
 Tests (the two suites need the two environments above; no GPU needed):
 
@@ -55,7 +55,7 @@ uv run --with pytest python -m pytest tests                                # rep
 cd experiments && PYTHONPATH="$PWD:$PWD/lerobot/src" python -m pytest tests # experiments environment
 ```
 
-Eight tests in `experiments/tests/data/test_preprocessor.py` and `experiments/tests/preprocessing/test_data_formatter.py` download a tokenizer from the Hugging Face Hub and fail offline. No CI or linter is wired up in this repo.
+Some tests in `experiments/tests` read a tokenizer or a model config from the Hugging Face Hub and fail offline without a filled cache. No CI or linter is wired up in this repo.
 
 ## Wire protocol (`/act`)
 

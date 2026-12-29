@@ -254,7 +254,7 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
 
 ### LoRA Fine-Tuning
 
-LoRA fine-tuning injects adapters into every linear layer of the LLM (including the LM head), the ViT, and the connector. The base weights of these parts, the final layer norm, and the embeddings stay frozen, whatever `--ft_vlm` and `--ft_embedding` say. The action expert gets no adapters: with `--ft_action_expert=true` it is trained as regular full parameters, and `false` freezes it. Use LoRA for smaller datasets or similar embodiments.
+LoRA fine-tuning injects adapters into every linear layer of the LLM (including the LM head), the ViT, and the connector. With the default `--lora_bias=none`, the base weights of these parts, the final layer norm, and the embeddings stay frozen, whatever `--ft_vlm` and `--ft_embedding` say. The action expert gets no adapters: with `--ft_action_expert=true` it is trained as regular full parameters. `--ft_action_expert=false` and `--action_format=discrete` freeze it. Use LoRA for smaller datasets or similar embodiments.
 
 ```bash
 export EXP_NAME="molmoact2-my-robot-lora"

@@ -480,6 +480,7 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --ft_embedding=added_tokens \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_expert_detach_vlm=true \
   --action_format=both \
   --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --action_expert_learning_rate=5e-5 \
@@ -519,6 +520,7 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --ft_embedding=added_tokens \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_expert_detach_vlm=true \
   --action_expert_learning_rate=5e-5 \
   --num_flow_timesteps=4 \
   --mask_action_dim_padding=true \
@@ -535,6 +537,9 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --style_robot_depth=1.0 \
   --style_robot_depth_action=1.0
 ```
+
+`--action_expert_detach_vlm=true` keeps the flow loss of the action expert away from the VLM, as in the
+post-training stage of the paper; the VLM learns from the text loss only. Fine-tuning runs without it.
 
 ### Fine-Tuning Existing Mixtures
 

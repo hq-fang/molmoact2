@@ -50,6 +50,29 @@ def test_per_layer_flag_without_a_gate_is_rejected():
         _apply_depth_gate_args(MolmoAct2Config(), _args(per_layer=True))
 
 
+def _gated_config_without_action_expert():
+    return MolmoAct2Config(
+        action_expert_depth_gate=True,
+        action_expert_depth_gate_per_layer=True,
+        add_action_expert=False,
+    )
+
+
+@pytest.mark.parametrize("args", [_args(), _args(False), _args(False, False)])
+def test_disabling_the_action_expert_drops_the_inherited_gate(args):
+    cfg = _gated_config_without_action_expert()
+
+    _apply_depth_gate_args(cfg, args)
+
+    assert _gate(cfg)[:2] == (False, False)
+
+
+@pytest.mark.parametrize("args", [_args(True), _args(per_layer=True), _args(True, True)])
+def test_gate_flags_without_an_action_expert_are_rejected(args):
+    with pytest.raises(ValueError, match="require --add_action_expert=true"):
+        _apply_depth_gate_args(_gated_config_without_action_expert(), args)
+
+
 def test_local_checkpoint_keeps_its_gate(tmp_path):
     saved = MolmoAct2Config(
         action_expert_depth_gate=True,

@@ -177,6 +177,11 @@ def _apply_depth_gate_args(model_cfg, args) -> None:
         value = getattr(args, name)
         if value is not None:
             setattr(model_cfg, name, value)
+    if not model_cfg.add_action_expert:
+        if args.action_expert_depth_gate or args.action_expert_depth_gate_per_layer:
+            raise ValueError("The --action_expert_depth_gate flags require --add_action_expert=true.")
+        # A run without the action expert has nothing to gate, whatever the checkpoint holds.
+        model_cfg.action_expert_depth_gate = False
     if not model_cfg.action_expert_depth_gate:
         if args.action_expert_depth_gate_per_layer:
             raise ValueError("--action_expert_depth_gate_per_layer=true requires --action_expert_depth_gate=true.")

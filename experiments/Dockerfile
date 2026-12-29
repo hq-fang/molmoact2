@@ -69,7 +69,7 @@ RUN uv pip install --no-cache-dir --index-url https://download.pytorch.org/${INS
     torch==${TORCH_VERSION} \
     torchao==${TORCHAO_VERSION} \
     torchvision \
-    torchaudio
+    torchaudio==${TORCH_VERSION}
 
 ENV TORCH_CUDA_ARCH_LIST="8.0 9.0 10.0"
 
@@ -168,12 +168,18 @@ RUN uv pip install --no-cache-dir \
     "lerobot[all]==${LEROBOT_VERSION}"
 
 # Re-pin the final runtime stack after LeRobot resolves its own dependencies.
-RUN uv pip install --no-cache-dir --force-reinstall \
+# Only these packages: a plain --force-reinstall also reinstalls their dependencies at the newest version and
+# breaks the numpy, pillow, fsspec and filelock limits of the packages above.
+RUN uv pip install --no-cache-dir \
+    --reinstall-package torch \
+    --reinstall-package torchao \
+    --reinstall-package torchvision \
+    --reinstall-package torchaudio \
     --index-url https://download.pytorch.org/${INSTALL_CHANNEL}/${CUDA_VERSION_PATH}/ \
     torch==${TORCH_VERSION} \
     torchao==${TORCHAO_VERSION} \
     torchvision \
-    torchaudio && \
+    torchaudio==${TORCH_VERSION} && \
     uv pip install --no-cache-dir --force-reinstall --no-deps \
     --index-url https://pypi.org/simple \
     torchcodec==${TORCH_CODEC_VERSION}

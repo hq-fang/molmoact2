@@ -27,6 +27,7 @@ from launch_scripts.lerobot_utils.hf import (
 )
 from launch_scripts.lerobot_utils.train_plan import (
     ACTION_TOKENIZER_MAX_ACTION_DIM,
+    DEFAULT_DISCRETE_ACTION_TOKENIZER,
     _dedupe_tokens_preserve_order,
     _parse_bool_arg,
     _normalize_registered_lerobot_tag_metadata,
@@ -347,7 +348,7 @@ def main():
     )
     parser.add_argument(
         "--discrete_action_tokenizer",
-        default=None,
+        default=DEFAULT_DISCRETE_ACTION_TOKENIZER,
         type=str,
         help="Action tokenizer used by discrete and both action supervision.",
     )

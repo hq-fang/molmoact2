@@ -1,5 +1,6 @@
 """Inference utilities for MolmoAct2"""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence, Tuple
 
@@ -165,11 +166,15 @@ class _DepthDecodeStaticCache(Cache):
             layer.reset()
 
 
+# One graph per prompt length; a server that alternates between a few instructions keeps them all.
+_MAX_ACTION_FLOW_GRAPHS = 4
+
+
 class ActionCudaGraphManager:
     def __init__(self, model: Any) -> None:
         self.model = model
         self.enabled = True
-        self.action_flow_graph: Optional[_ActionFlowCudaGraph] = None
+        self.action_flow_graphs: "OrderedDict[Tuple[Any, ...], _ActionFlowCudaGraph]" = OrderedDict()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -213,8 +218,10 @@ class ActionCudaGraphManager:
         run_loop,
     ) -> torch.Tensor:
         key = _cuda_graph_key(inputs, steps)
-        cache = self.action_flow_graph
-        if cache is None or cache.key != key:
+        cache = self.action_flow_graphs.get(key)
+        if cache is None:
+            while len(self.action_flow_graphs) >= _MAX_ACTION_FLOW_GRAPHS:
+                self.action_flow_graphs.popitem(last=False)
             static_inputs = _clone_static_inputs(inputs)
             graph, output = _capture_cuda_graph(
                 lambda: run_loop(static_inputs, steps),
@@ -227,8 +234,9 @@ class ActionCudaGraphManager:
                 static_inputs=static_inputs,
                 output=output,
             )
-            self.action_flow_graph = cache
+            self.action_flow_graphs[key] = cache
         else:
+            self.action_flow_graphs.move_to_end(key)
             _copy_inputs_(cache.static_inputs, inputs)
 
         cache.graph.replay()

@@ -318,6 +318,15 @@ class ActionExpertCrossAttention(nn.Module):
         q, k = self._apply_qk_norm(q, k)
         q = q.transpose(1, 2)
         k = k.transpose(1, 2)
+        context_bsz = k.shape[0]
+        if context_bsz != bsz:
+            # Several flow samples attend to one context. Queries do not interact in cross-attention, so
+            # their positions are concatenated instead of repeating the keys and values.
+            if bsz % context_bsz != 0:
+                raise ValueError(f"Query batch {bsz} is not a multiple of the context batch {context_bsz}.")
+            if attn_mask is not None and (attn_mask.shape[0] != context_bsz or attn_mask.shape[-2] != 1):
+                raise ValueError("A shared context needs one mask row per context, equal for all queries.")
+            q = q.reshape(context_bsz, -1, self.num_heads, self.head_dim)
         out = self._attention(q, k, v, attn_mask=attn_mask)
         out = out.reshape(bsz, tgt_len, self.hidden_size)
         out = self.out_proj(out)
@@ -799,7 +808,6 @@ class ActionExpert(nn.Module):
         self,
         encoder_attention_mask: Optional[torch.Tensor],
         encoded_states: Optional[torch.Tensor],
-        batch_size: int,
         dtype: torch.dtype,
     ) -> Optional[torch.Tensor]:
         state_seq_len = 0 if encoded_states is None else encoded_states.shape[1]
@@ -813,7 +821,7 @@ class ActionExpert(nn.Module):
             mask = encoder_attention_mask.to(dtype=dtype)
         if state_seq_len > 0:
             ones = torch.ones(
-                batch_size,
+                mask.shape[0],
                 1,
                 1,
                 state_seq_len,
@@ -854,6 +862,11 @@ class ActionExpert(nn.Module):
         action_attention_mask: Optional[torch.Tensor] = None,
         state_embeddings: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
+        """Predict the velocity for a batch of noisy actions.
+
+        The context (keys and values, their mask, states) may have a smaller batch than the actions: with N
+        actions per context row, the N flow samples of one row are adjacent in the action batch.
+        """
         if encoder_kv_states is None:
             raise ValueError("Provide encoder_kv_states for MolmoAct2 action expert conditioning.")
         if len(encoder_kv_states) == 0:
@@ -912,7 +925,6 @@ class ActionExpert(nn.Module):
         cross_mask = self._build_cross_attention_mask(
             encoder_attention_mask,
             encoded_states,
-            bsz,
             x.dtype,
         )
         self_mask = self._build_self_attention_mask(

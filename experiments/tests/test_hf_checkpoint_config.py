@@ -41,10 +41,29 @@ def test_export_warns_when_the_image_attention_changes(caplog, mode, warns):
     assert ("bi_directional_attn" in caplog.text) == warns
 
 
-@pytest.mark.parametrize("saved", [None, "image_tokens"])
-def test_resumed_run_keeps_its_image_attention(saved):
-    current = SimpleNamespace(bi_directional_attn="image_tokens")
+@pytest.mark.parametrize(
+    ("saved", "reset_opt", "reset_train", "expected"),
+    [
+        ("null", False, False, None),
+        ("null", True, False, None),
+        ("null", False, True, None),
+        ("null", True, True, "image_tokens"),
+        ("image_tokens", False, False, "image_tokens"),
+    ],
+)
+def test_continued_run_keeps_its_image_attention(tmp_path, saved, reset_opt, reset_train, expected):
+    Path(tmp_path, "config.yaml").write_text(f"model:\n  bi_directional_attn: {saved}\n")
+    model_cfg = SimpleNamespace(bi_directional_attn="image_tokens")
 
-    _keep_saved_image_attention(current, SimpleNamespace(bi_directional_attn=saved))
+    _keep_saved_image_attention(model_cfg, str(tmp_path), reset_opt, reset_train)
 
-    assert current.bi_directional_attn == saved
+    assert model_cfg.bi_directional_attn == expected
+
+
+def test_new_run_keeps_the_configured_image_attention(tmp_path):
+    model_cfg = SimpleNamespace(bi_directional_attn="image_tokens")
+
+    _keep_saved_image_attention(model_cfg, None, False, False)
+    _keep_saved_image_attention(model_cfg, str(tmp_path), False, False)
+
+    assert model_cfg.bi_directional_attn == "image_tokens"

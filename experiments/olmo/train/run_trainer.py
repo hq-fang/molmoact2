@@ -83,12 +83,18 @@ def get_trainable_params(model):
     log.info(f'Number of trainable parameters: {trainable_para_num:,d}')
 
 
-def _keep_saved_image_attention(model_cfg, saved_model_cfg) -> None:
-    """A resumed run keeps the attention among image tokens that it was started with."""
-    saved = getattr(saved_model_cfg, "bi_directional_attn", None)
+def _keep_saved_image_attention(model_cfg, checkpoint_dir: str | None, reset_opt: bool, reset_train: bool) -> None:
+    """A run that continues a checkpoint keeps the attention among image tokens of that checkpoint."""
+    if not checkpoint_dir or (reset_opt and reset_train):
+        return
+    try:
+        raw_cfg = OmegaConf.load(resource_path(checkpoint_dir, Checkpointer.CONFIG_FILENAME))
+    except FileNotFoundError:
+        return
+    saved = OmegaConf.select(raw_cfg, "model.bi_directional_attn")
     current = getattr(model_cfg, "bi_directional_attn", None)
     if saved != current:
-        log.warning("Resuming with bi_directional_attn=%r of the saved run instead of %r", saved, current)
+        log.warning("Continuing with bi_directional_attn=%r of the checkpoint instead of %r", saved, current)
         model_cfg.bi_directional_attn = saved
 
 
@@ -206,9 +212,8 @@ def run_trainer(cfg: TrainConfig) -> None:
             lastest_checkpoint = None
         if lastest_checkpoint:
             log.info(f"Resuming from {lastest_checkpoint}")
-            saved_config: TrainConfig = TrainConfig.load(join(cfg.save_folder, "config.yaml"))
-            _keep_saved_image_attention(cfg.model, saved_config.model)
             if get_global_rank() == 0:
+                saved_config: TrainConfig = TrainConfig.load(join(cfg.save_folder, "config.yaml"))
                 if saved_config.model != cfg.model:
                     log.warning("Model config does not match the one resuming from")
                 if saved_config.optimizer != cfg.optimizer:
@@ -227,6 +232,7 @@ def run_trainer(cfg: TrainConfig) -> None:
     elif start_from is None and cfg.initial_model_checkpoint is not None:
         start_from = cfg.initial_model_checkpoint
         reset_train, reset_opt = True, True
+    _keep_saved_image_attention(cfg.model, start_from, reset_opt, reset_train)
     start_from_unsharded = start_from and is_unsharded_checkoint(start_from)
     start_from_hf = bool(start_from and is_hf_checkpoint_ref(start_from))
     start_from_model_only = bool(start_from_unsharded or start_from_hf)

@@ -192,7 +192,7 @@ uv run python examples/yam/host_server_yam.py --host 0.0.0.0 --port 8202 --dtype
 
 Useful flags (both servers):
 
-- `--dtype bfloat16|float16|float32` — default `bfloat16`. The DROID model card uses `float32` (~88 GB), which only fits on ~96 GB of free VRAM. The YAM model card reports `float32` at ~26 GB (fits on a single A6000), `bfloat16` under 16 GB. `bfloat16` is the safe default for both.
+- `--dtype bfloat16|float16|float32` — default `bfloat16`. Both model cards report about 24 GB of VRAM for `float32` (about 26 GB with CUDA graphs) and under 16 GB for `bfloat16`.
 - `--device cuda:0`
 - `--cuda-graph` — enables CUDA-graph capture for the action expert (~2× faster per call, ~2 GB extra VRAM). Disabled by default so the server coexists with other GPU workloads.
 - `--no-warmup` — skip the dummy forward pass at startup.

@@ -68,3 +68,12 @@ def test_open_loop_molmoact2_config_uses_clean_cuda_graph_field(monkeypatch):
     assert policy is not None
     assert preprocessor is not None
     assert postprocessor is not None
+
+
+def test_open_loop_loads_datasets_without_a_version_tag_from_main(monkeypatch):
+    from lerobot.datasets import lerobot_dataset, utils
+
+    monkeypatch.setattr(utils, "get_repo_versions", lambda repo_id: [])
+
+    assert open_loop.LeRobotDataset is lerobot_dataset.LeRobotDataset
+    assert lerobot_dataset.get_safe_version("org/untagged", "v3.0") == "main"

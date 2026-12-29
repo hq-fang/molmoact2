@@ -415,6 +415,20 @@ WANDB_API_KEY="${WANDB_API_KEY:-}" torchrun \
 
 Use `spatial-all-v4` for the spatial-only stage, or `molmo2_embodied_spatial_mix_30`, `molmo2_embodied_spatial_mix_50`, `molmo2_embodied_spatial_mix_70`, and `molmo2_embodied_spatial_mix_90` for general/spatial recovery ablations.
 
+### Multimodal Data of Pretraining and Post-Training
+
+The mixture `pre_post_train` samples 90% robot data and 10% multimodal data, as in the paper. The multimodal part
+is 46% Molmo2-ER data (`spatial-all-v4` in `launch_scripts/sft.py`), 46% Molmo2 data (`molmo2`) and 8% Tulu-3 text.
+`build_molmoact2_vlm_mixture` in `launch_scripts/data_mixtures.py` lists it with all weights.
+
+- Pretraining mixes both parts in one loader with `--seq_len=4200`.
+- Post-training sets `--separate_vlm_dataloader=true`: robot batches have `--seq_len=2100` and one step in ten takes a
+  multimodal batch with `--vlm_seq_len=4200`.
+- Fine-tuning mixtures hold robot data only.
+
+All datasets of the list have to be prepared under `MOLMO_DATA_DIR` and `SPATIAL_DATA_HOME` before the start; a
+missing one stops the run while the loader is built. To train with a part of them, remove the others from the list.
+
 ### MolmoAct2 Pretraining
 
 ```bash

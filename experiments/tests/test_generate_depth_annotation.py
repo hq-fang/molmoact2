@@ -1,9 +1,11 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 from olmo.data.lerobot_wrapper import _resolve_depth_dataset_root
+from scripts import generate_depth_annotation as script
 from scripts.generate_depth_annotation import default_output_root, resolve_dataset, setup_output_dataset
 
 
@@ -61,7 +63,7 @@ def _dataset(root: Path) -> Path:
     return root
 
 
-def _overwrite(dataset_root: Path, output_root: Path) -> None:
+def _setup(dataset_root: Path, output_root: Path) -> None:
     setup_output_dataset(
         dataset_root,
         output_root,
@@ -71,7 +73,6 @@ def _overwrite(dataset_root: Path, output_root: Path) -> None:
         vae_image_size=320,
         threshold=0.996,
         depth_input_size=518,
-        overwrite=True,
     )
 
 
@@ -83,8 +84,8 @@ def test_dataset_at_the_data_root_does_not_replace_the_depth_root(monkeypatch, t
     monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
 
     location = resolve_dataset(str(dataset_root), None, None)
-    _overwrite(location.root, location.output_root)
-    _overwrite(location.root, location.output_root)
+    _setup(location.root, location.output_root)
+    _setup(location.root, location.output_root)
 
     assert location.output_root == tmp_path / "depth" / "lerobot"
     assert sibling.exists()
@@ -99,7 +100,63 @@ def test_dangerous_output_folders_are_refused(monkeypatch, tmp_path: Path, outpu
     monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
 
     with pytest.raises(ValueError, match="choose another --output-dir"):
-        _overwrite(dataset_root, resolve_dataset(str(dataset_root), str(tmp_path / output), None).output_root)
+        _setup(dataset_root, resolve_dataset(str(dataset_root), str(tmp_path / output), None).output_root)
 
     assert (dataset_root / "meta" / "info.json").exists()
     assert sibling.exists()
+
+
+def _annotatable(root: Path, files: list[str]) -> Path:
+    info = {"features": {"image": {"dtype": "image"}}}
+    (root / "meta").mkdir(parents=True)
+    (root / "meta" / "info.json").write_text(json.dumps(info), encoding="utf-8")
+    for name in files:
+        path = root / "data" / "chunk-000" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    return root
+
+
+def test_overwrite_writes_files_again_and_deletes_nothing(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("LEROBOT_DATA_ROOT", str(tmp_path / "lerobot"))
+    monkeypatch.setenv("LEROBOT_DEPTH_DATA_ROOT", str(tmp_path / "depth"))
+    monkeypatch.setattr(script, "resolve_checkpoint", lambda path, default: default)
+    monkeypatch.setattr(script, "load_models", lambda *args: (None, None))
+    run = 0
+
+    def annotate(*, output_path, **kwargs):
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(f"run {run}", encoding="utf-8")
+
+    monkeypatch.setattr(script, "process_parquet_file", annotate)
+
+    def annotate_dataset(root: Path, *args: str) -> None:
+        nonlocal run
+        run += 1
+        monkeypatch.setattr(
+            sys, "argv", ["generate_depth_annotation.py", str(root), "--camera-key", "image", "--overwrite", *args])
+        script.main()
+
+    # `owner` lies outside of the data root, so its annotation goes to the folder that holds the one of `owner/nested`
+    outer = _annotatable(tmp_path / "elsewhere" / "owner", ["file-000.parquet", "file-001.parquet"])
+    nested = _annotatable(tmp_path / "lerobot" / "owner" / "nested", ["file-000.parquet"])
+    annotate_dataset(outer)
+    annotate_dataset(nested)
+    foreign = tmp_path / "depth" / "owner" / "notes" / "result.txt"
+    foreign.parent.mkdir()
+    foreign.write_text("keep", encoding="utf-8")
+    annotate_dataset(outer, "--max-files", "1")
+
+    data = tmp_path / "depth" / "owner" / "data" / "chunk-000"
+    assert (data / "file-000.parquet").read_text(encoding="utf-8") == "run 3"
+    assert (data / "file-001.parquet").read_text(encoding="utf-8") == "run 1"
+    nested_file = tmp_path / "depth" / "owner" / "nested" / "data" / "chunk-000" / "file-000.parquet"
+    assert nested_file.read_text(encoding="utf-8") == "run 2"
+    assert foreign.read_text(encoding="utf-8") == "keep"
+
+
+def test_overwrite_keeps_the_data_of_a_foreign_output_folder(tmp_path: Path):
+    dataset_root = _dataset(tmp_path / "dataset")
+    foreign = _annotatable(tmp_path / "foreign", ["file-000.parquet"])
+    _setup(dataset_root, foreign)
+    assert (foreign / "data" / "chunk-000" / "file-000.parquet").exists()

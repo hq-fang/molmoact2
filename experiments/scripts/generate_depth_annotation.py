@@ -785,11 +785,8 @@ def setup_output_dataset(
     vae_image_size: int,
     threshold: float,
     depth_input_size: int,
-    overwrite: bool,
 ) -> None:
     check_output_root(dataset_root, output_root)
-    if overwrite and output_root.exists():
-        shutil.rmtree(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     meta_src = dataset_root / "meta"
     meta_dst = output_root / "meta"
@@ -1278,7 +1275,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-files", type=int, default=None, help="Optional smoke-test limit on data parquet files.")
     parser.add_argument("--num-shards", type=int, default=1, help="Split data parquet files into this many shards.")
     parser.add_argument("--shard-index", type=int, default=0, help="Shard index processed by this worker.")
-    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output dataset/files.")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help=(
+            "Write every file again that this run covers. Nothing is deleted: files of an earlier run that this run "
+            "does not write stay. Remove the output folder by hand for a clean start."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -1308,7 +1312,6 @@ def main() -> None:
         vae_image_size=args.vae_image_size,
         threshold=args.threshold,
         depth_input_size=args.depth_input_size,
-        overwrite=bool(args.overwrite),
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

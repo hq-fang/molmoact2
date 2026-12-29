@@ -13,7 +13,7 @@ from launch_scripts.data_mixtures import (
     strip_lerobot_tag_prefix,
 )
 from olmo.data.data_loader import DatasetWithArgs, KwargsMixture, DataLoaderConfig
-from olmo.extra_tokens import ROBOT_OUTPUT_STYLES
+from olmo.extra_tokens import ROBOT_OUTPUT_STYLES, style_uses_depth_output
 from olmo.train.trainer_config import TrainConfig
 
 log = logging.getLogger(__name__)
@@ -202,6 +202,16 @@ def _validate_action_training_args(
             "The action tokenizer is only trained with action dim max to 32; "
             f"--action_format={normalized} is not supported when max_action_dim={int(max_action_dim)}. "
             "Use --action_format=continuous."
+        )
+
+
+def _validate_depth_style_args(action_format: str, style_rates: Dict[str, float]) -> None:
+    """Depth codes are part of the answer text, which continuous-only training does not build."""
+    depth_styles = sorted(style for style, rate in style_rates.items() if rate > 0 and style_uses_depth_output(style))
+    if depth_styles and str(action_format).strip().lower() == "continuous":
+        raise ValueError(
+            f"Styles {depth_styles} need --action_format=both (or discrete): with --action_format=continuous "
+            "the depth codes reach neither the model input nor the loss."
         )
 
 

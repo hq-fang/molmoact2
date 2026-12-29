@@ -223,3 +223,24 @@ def test_action_expert_build_uses_single_per_layer_kv_cache_path():
     assert expert.use_kv_flat_condition is True
     assert not hasattr(expert, "layer_mode")
     assert not hasattr(expert, "condition_source")
+
+
+@pytest.mark.parametrize(
+    ("action_format", "style_rates", "accepted"),
+    [
+        ("continuous", {"robot_action": 1.0}, True),
+        ("continuous", {"robot_action": 1.0, "robot_depth_action": 0.0}, True),
+        ("continuous", {"robot_action": 0.5, "robot_depth_action": 0.5}, False),
+        ("continuous", {"robot_depth": 1.0}, False),
+        ("both", {"robot_action": 0.5, "robot_depth_action": 0.5}, True),
+        ("discrete", {"robot_depth": 1.0}, True),
+    ],
+)
+def test_depth_styles_need_an_answer_text(action_format, style_rates, accepted):
+    from launch_scripts.lerobot_utils.train_plan import _validate_depth_style_args
+
+    if accepted:
+        _validate_depth_style_args(action_format, style_rates)
+        return
+    with pytest.raises(ValueError, match="need --action_format=both"):
+        _validate_depth_style_args(action_format, style_rates)

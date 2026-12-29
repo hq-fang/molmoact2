@@ -33,6 +33,7 @@ from launch_scripts.lerobot_utils.train_plan import (
     _normalize_style_sampling_rates,
     _reject_removed_action_training_flags,
     _validate_action_training_args,
+    _validate_depth_style_args,
     _sync_vlm_data_cfg_with_primary,
     _validate_lerobot_tag_temporal_metadata,
     _validate_packed_action_chunk_padding_args,
@@ -61,7 +62,6 @@ from olmo.extra_tokens import (
     build_state_added_tokens,
     build_setup_added_tokens,
     build_control_added_tokens,
-    style_uses_depth_output,
 )
 from olmo.io import file_exists
 from olmo.model_configs import VISION_BACKBONES, LLMS
@@ -512,6 +512,7 @@ def main():
         vlm_loader_rate = None
 
     normalized_style_rates = _normalize_style_sampling_rates(training_data_plan.robot_style_mixture)
+    _validate_depth_style_args(args.action_format, normalized_style_rates)
     os.environ["LEROBOT_STYLE_SAMPLING_RATES"] = json.dumps(normalized_style_rates)
     if not train_mixture:
         raise ValueError("At least one training mixture must be provided.")
@@ -637,10 +638,6 @@ def main():
             )
     if args.num_depth_tokens_per_image <= 0:
         raise ValueError("--num_depth_tokens_per_image must be > 0")
-    uses_depth_styles = any(
-        rate > 0.0 and style_uses_depth_output(style_name)
-        for style_name, rate in normalized_style_rates.items()
-    )
     if args.enable_depth_reasoning:
         if not args.add_depth_tokens:
             raise ValueError("--enable_depth_reasoning requires --add_depth_tokens")

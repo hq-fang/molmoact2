@@ -1276,7 +1276,6 @@ class MolmoAct2Policy(PreTrainedPolicy):
             action_dim_is_pad=action_dim_is_pad,
             num_steps=handles.num_steps,
             generator=generator,
-            encoder_hidden_states=None,
             encoder_kv_states=encoder_kv_states,
             encoder_attention_mask=handles.model._get_encoder_attention_mask(
                 full_input_ids,

@@ -31,10 +31,9 @@ from olmo.data.dataset import Dataset, DatasetBase
 logger = logging.getLogger(__name__)
 
 # Spatial datasets path
-SPATIAL_DATA_HOME = os.environ.get(
-    "SPATIAL_DATA_HOME",
-    "/weka/oe-training-default/weikaih/molmo3_er/spatial_embodied_training_data"
-)
+SPATIAL_DATA_HOME = os.environ.get("SPATIAL_DATA_HOME", "")
+if not SPATIAL_DATA_HOME:
+    logger.warning("SPATIAL_DATA_HOME is not set, loading spatial datasets will fail")
 
 
 def load_image_from_bytes(image_bytes: bytes) -> np.ndarray:

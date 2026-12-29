@@ -12,6 +12,7 @@ from PIL import Image
 from olmo.io import list_directory, read_file, write_file, file_exists
 
 from olmo.data.dataset import Dataset, DATA_HOME, VIDEO_DATA_HOME
+from olmo.data.download_urls import PIXMO_IMAGES
 from olmo.util import compute_hash
 
 class Molmo2HardCodes(Dataset):
@@ -23,7 +24,7 @@ class Molmo2HardCodes(Dataset):
         from olmo.data.vixmo_datasets import VixMoCaptions, VixMoHumanQA
         if not file_exists(join(cls.HOME, "images.json")):
             logging.info("Getting image list")
-            images = sorted(list_directory("/weka/oe-training-default/mm-olmo/torch_datasets/pixmo_images"))
+            images = sorted(list_directory(PIXMO_IMAGES))
             write_file(cls.HOME, "images.json", json.dumps(images), True)
         if not file_exists(join(cls.HOME, "videos.json")):
             logging.info("Getting video list")

@@ -17,7 +17,7 @@ else:
     VIDEO_DATA_HOME = os.environ.get('VIDEO_DATA_HOME', "")
     MULTI_IMG_DATA_HOME = ""
 
-WEB_DATA_HOME = "/weka/oe-training-default/webolmo/datasets"
+WEB_DATA_HOME = os.environ.get("WEB_DATA_HOME", join(DATA_HOME, "webolmo"))
 PUBLIC_VIDEO_BASE_URL = "https://storage.googleapis.com/video-olmo-eval"
 
 class Dataset:

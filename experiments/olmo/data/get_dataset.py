@@ -2,6 +2,7 @@ import inspect
 import itertools
 import os
 import re
+from os.path import join
 
 from olmo.data.academic_datasets import (
     OkVqa,
@@ -52,7 +53,7 @@ from olmo.data.video_point_tracking_datasets import (
     TapDavis, TapKinetics, TapRobotap, TapRGBStacking, DynamicReplica
 )
 
-from olmo.data.dataset import Dataset, DATA_HOME
+from olmo.data.dataset import Dataset, DATA_HOME, VIDEO_DATA_HOME
 from olmo.data.pixmo_datasets import (
     PixMoDocs, PixMoCount, PixMoPoints, PixMoCapQa, PixMoCap, PixMoPointExplanations,
     PixMoAskModelAnything, PixMoPointsEval, DenseCaptionEval, PixMoClocks,
@@ -193,7 +194,7 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return VixMoCaptions(split, subset="all", include_video_caption=True)
     if dataset_name == "video_caps_human_baseline":
         return LLaVAVideo178K(split, "caption",
-            id_source="/weka/oe-training-default/mm-olmo/video_datasets/video_captions/llava_baseline_caps_36k.parquet",
+            id_source=join(VIDEO_DATA_HOME, "video_captions", "llava_baseline_caps_36k.parquet"),
             cap_source="lv",
             cap_kw="llava_caption"
     )

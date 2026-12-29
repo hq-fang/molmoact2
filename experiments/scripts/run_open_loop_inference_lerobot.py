@@ -29,7 +29,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import draccus
-from huggingface_hub.errors import RevisionNotFoundError
 
 # LeRobot rejects the deprecated LEROBOT_HOME env var during import. Preserve
 # compatibility with older shells by translating it before importing lerobot modules.
@@ -803,15 +802,16 @@ def _plot_trajectory(
     plt.close(fig)
 
 
-def _load_dataset(repo_id: str, **kwargs: Any) -> LeRobotDataset:
-    """Load a dataset; one without a LeRobot version tag comes from its main branch."""
+def _dataset_revision(repo_id: str) -> Optional[str]:
+    """`main` for a dataset without a LeRobot version tag; otherwise LeRobot picks the version."""
     try:
-        return LeRobotDataset(repo_id=repo_id, **kwargs)
-    except (RevisionNotFoundError, TypeError):  # huggingface_hub 1.x: LeRobot fails to build the former
         if get_repo_versions(repo_id):
-            raise
-        log.warning("%s has no version tag, loading its main branch.", repo_id)
-    return LeRobotDataset(repo_id=repo_id, revision="main", **kwargs)
+            return None
+    except Exception as exc:  # offline, or a dataset that is only on disk
+        log.info("Could not read the versions of %s: %s", repo_id, exc)
+        return None
+    log.warning("%s has no version tag, loading its main branch.", repo_id)
+    return "main"
 
 
 def main() -> None:
@@ -835,8 +835,9 @@ def main() -> None:
     if resolved_root is not None and args.verbose:
         log.info("Using dataset root: %s", resolved_root)
 
-    dataset = _load_dataset(
-        repo_id,
+    dataset = LeRobotDataset(
+        repo_id=repo_id,
+        revision=_dataset_revision(repo_id),
         root=resolved_root,
         video_backend=args.video_backend,
     )

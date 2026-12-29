@@ -72,23 +72,35 @@ def test_open_loop_molmoact2_config_uses_clean_cuda_graph_field(monkeypatch):
     assert postprocessor is not None
 
 
-@pytest.mark.parametrize("versions", [[], ["3.0"]])
-def test_open_loop_loads_only_untagged_datasets_from_main(monkeypatch, versions):
-    calls = []
-
-    def fake_dataset(repo_id, revision=None, **kwargs):
-        calls.append(revision)
-        if revision is None:
-            raise TypeError("missing 1 required keyword-only argument: 'response'")
-        return "dataset"
-
-    monkeypatch.setattr(open_loop, "LeRobotDataset", fake_dataset)
+@pytest.mark.parametrize(("versions", "revision"), [([], "main"), (["3.0"], None)])
+def test_open_loop_loads_only_untagged_datasets_from_main(monkeypatch, versions, revision):
     monkeypatch.setattr(open_loop, "get_repo_versions", lambda repo_id: versions)
 
-    if versions:
-        with pytest.raises(TypeError):
-            open_loop._load_dataset("org/dataset", root=None)
-        assert calls == [None]
-    else:
-        assert open_loop._load_dataset("org/dataset", root=None) == "dataset"
-        assert calls == [None, "main"]
+    assert open_loop._dataset_revision("org/dataset") == revision
+
+
+def test_open_loop_leaves_the_revision_alone_when_the_hub_cannot_be_read(monkeypatch):
+    def offline(repo_id):
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr(open_loop, "get_repo_versions", offline)
+
+    assert open_loop._dataset_revision("local/dataset") is None
+
+
+def test_open_loop_does_not_retry_after_an_unrelated_error(monkeypatch):
+    calls = []
+
+    def broken_dataset(**kwargs):
+        calls.append(kwargs["revision"])
+        raise TypeError("bad transform")
+
+    monkeypatch.setattr(open_loop, "LeRobotDataset", broken_dataset)
+    monkeypatch.setattr(open_loop, "get_repo_versions", lambda repo_id: [])
+    monkeypatch.setattr(
+        "sys.argv", "x --dataset org/untagged --episode_idx 0 --checkpoint c --output_dir o".split()
+    )
+
+    with pytest.raises(TypeError, match="bad transform"):
+        open_loop.main()
+    assert calls == ["main"]

@@ -300,7 +300,8 @@ def build_molmoact2_pre_post_train() -> Tuple[List[RawMixtureEntry], Dict[str, D
 def build_molmoact2_vlm_mixture() -> List[RawMixtureEntry]:
     """Multimodal data that is trained together with the robot data in pretraining and post-training.
 
-    Table 1 of the MolmoAct2 paper: 46% Molmo2-ER data, 46% Molmo2 data and 8% Tulu-3 text.
+    Table 1 of the MolmoAct2 paper: 46% Molmo2-ER data, 46% Molmo2 data and 8% text.
+    The paper names Tulu-3 as the text data; here it is `tulu4`, as in the two lists of `sft.py`.
     """
     from launch_scripts.sft import SPATIAL_V4_MIXTURE, molmo2_mixture
 

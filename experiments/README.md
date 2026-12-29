@@ -418,7 +418,8 @@ Use `spatial-all-v4` for the spatial-only stage, or `molmo2_embodied_spatial_mix
 ### Multimodal Data of Pretraining and Post-Training
 
 The mixture `pre_post_train` samples 90% robot data and 10% multimodal data, as in the paper. The multimodal part
-is 46% Molmo2-ER data (`spatial-all-v4` in `launch_scripts/sft.py`), 46% Molmo2 data (`molmo2`) and 8% Tulu-3 text.
+is 46% Molmo2-ER data (`spatial-all-v4` in `launch_scripts/sft.py`), 46% Molmo2 data (`molmo2`) and 8% text.
+The text comes from the dataset `tulu4`, as in the two lists of `sft.py`; the table of the paper names Tulu-3 at this place.
 `build_molmoact2_vlm_mixture` in `launch_scripts/data_mixtures.py` lists it with all weights.
 
 - Pretraining mixes both parts in one loader with `--seq_len=4200`.

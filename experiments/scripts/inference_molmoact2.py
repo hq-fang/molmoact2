@@ -69,10 +69,14 @@ def _parse_state(args) -> np.ndarray:
 
 
 def _build_observations(images: List[np.ndarray], prompt: str, state: np.ndarray) -> List[Dict[str, Any]]:
+    """One observation per state row. Images come step by step, oldest step first, with the same cameras in each."""
+    if len(images) % len(state) != 0:
+        raise ValueError(f"Got {len(images)} images for {len(state)} observation steps; pass every camera for every step.")
+    num_cameras = len(images) // len(state)
     observations: List[Dict[str, Any]] = []
-    for row in state:
+    for step, row in enumerate(state):
         obs: Dict[str, Any] = {"task": prompt, "observation.state": row}
-        for idx, image in enumerate(images):
+        for idx, image in enumerate(images[step * num_cameras : (step + 1) * num_cameras]):
             obs[f"observation.images.{idx}"] = image
         observations.append(obs)
     return observations
@@ -81,7 +85,7 @@ def _build_observations(images: List[np.ndarray], prompt: str, state: np.ndarray
 def main():
     parser = argparse.ArgumentParser(description="MolmoAct2 standalone inference.")
     parser.add_argument("--checkpoint", required=True, help="Path to checkpoint directory (unsharded preferred).")
-    parser.add_argument("--images", nargs="+", required=True, help="Paths to one or more images.")
+    parser.add_argument("--images", nargs="+", required=True, help="Image paths: all cameras of the oldest observation step first.")
     parser.add_argument("--prompt", default="", help="Text prompt / instruction.")
     parser.add_argument("--state", nargs="*", type=float, help="Flat state values (reshape using n_obs_steps).")
     parser.add_argument("--state_file", type=str, help="JSON file containing state array.")
@@ -89,7 +93,7 @@ def main():
     parser.add_argument("--seq_len", type=int, default=None, help="Optional max sequence length override.")
     parser.add_argument("--num_steps", type=int, default=None, help="Flow-matching integration steps.")
     parser.add_argument("--device", default="cuda", help="Device to run on.")
-    parser.add_argument("--n_obs_steps", type=int, default=None, help="Override obs steps for state reshaping.")
+    parser.add_argument("--n_obs_steps", type=int, default=None, help="Expected obs steps; must match the checkpoint.")
     args = parser.parse_args()
 
     prepare_cli_environment()
@@ -106,8 +110,10 @@ def main():
         )
     )
     policy.eval()
-    if args.n_obs_steps is None:
-        args.n_obs_steps = policy._handles.n_obs_steps
+    n_obs_steps = policy._handles.n_obs_steps
+    if args.n_obs_steps not in (None, n_obs_steps):
+        raise ValueError(f"The checkpoint uses n_obs_steps={n_obs_steps}, got --n_obs_steps={args.n_obs_steps}.")
+    args.n_obs_steps = n_obs_steps
 
     images = [_load_image(Path(p)) for p in args.images]
     observations = _build_observations(images, args.prompt, _parse_state(args))

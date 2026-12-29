@@ -161,3 +161,30 @@ def test_standalone_inference_runs_the_policy_on_raw_observations(monkeypatch, t
     assert calls["norm_tag"] == calls["config"].norm_tag == "libero"
     assert calls["config"].num_steps == 4
     assert "(1, 10, 7)" in capsys.readouterr().out
+
+
+def test_standalone_inference_groups_images_by_observation_step():
+    from scripts.inference_molmoact2 import _build_observations
+
+    images = [np.full((2, 2, 3), value, dtype=np.uint8) for value in range(4)]
+    state = np.asarray([[1.0], [2.0]], dtype=np.float32)
+
+    observations = _build_observations(images, "task", state)
+
+    seen = [[int(v[0, 0, 0]) for k, v in obs.items() if k.startswith("observation.images")] for obs in observations]
+    assert seen == [[0, 1], [2, 3]]
+    assert [float(obs["observation.state"][0]) for obs in observations] == [1.0, 2.0]
+    with pytest.raises(ValueError, match="3 images for 2 observation steps"):
+        _build_observations(images[:3], "task", state)
+
+
+def test_standalone_inference_rejects_other_history_length_than_the_checkpoint(monkeypatch):
+    from scripts import inference_molmoact2
+
+    policy = SimpleNamespace(_handles=SimpleNamespace(n_obs_steps=1), eval=lambda: None)
+    monkeypatch.setattr(inference_molmoact2, "MolmoAct2Policy", lambda config: policy)
+    argv = "x --checkpoint c --images i --state 0 1 --norm_tag libero --n_obs_steps 2".split()
+    monkeypatch.setattr("sys.argv", argv)
+
+    with pytest.raises(ValueError, match="n_obs_steps=1"):
+        inference_molmoact2.main()

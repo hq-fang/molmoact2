@@ -138,15 +138,24 @@ def test_hf_config_defaults_match_release_action_token_layout():
     assert cfg.add_control_tokens is True
 
 
-def test_forward_without_use_cache_argument():
-    model = MolmoAct2ForConditionalGeneration(_tiny_config()).eval()
+@pytest.mark.parametrize("config_value", [True, False])
+def test_forward_takes_use_cache_from_the_config(config_value):
+    cfg = _tiny_config()
+    assert cfg.use_cache is True
+    cfg.use_cache = config_value
+    model = MolmoAct2ForConditionalGeneration(cfg).eval()
     input_ids = torch.ones(1, 4, dtype=torch.long)
 
     with torch.no_grad():
-        output = model(input_ids=input_ids)
+        assert (model(input_ids=input_ids).past_key_values is not None) is config_value
+        assert model(input_ids=input_ids, use_cache=True).past_key_values is not None
+        assert model(input_ids=input_ids, use_cache=False).past_key_values is None
 
-    assert output.logits.shape[:2] == (1, 4)
-    assert output.past_key_values is not None
+
+def test_use_cache_survives_the_config_file(tmp_path):
+    MolmoAct2Config(use_cache=False).save_pretrained(tmp_path)
+
+    assert MolmoAct2Config.from_pretrained(tmp_path).use_cache is False
 
 
 def test_hf_model_has_no_state_token_value_bias_surface():

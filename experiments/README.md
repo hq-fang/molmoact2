@@ -175,7 +175,7 @@ The release-reproduction recipes later in this document keep `--packing=true` be
 
 ### Action Format
 
-The released MolmoAct2 models were trained with `--action_format=both`: the action expert learns the continuous actions, and the VLM learns to predict the same actions as discrete tokens. The commands below pass it explicitly, because the default of `train_lerobot.py` is `continuous`, which trains no action tokens and also changes what the action expert sees of the prompt. The action tokenizer covers at most 32 action dimensions; use `--action_format=continuous` for a robot with more. `--pad_packed_action_chunks` works only with `continuous`.
+The released post-trained and fine-tuned models (`MolmoAct2`, `MolmoAct2-Think`, and their LIBERO, DROID, BimanualYAM, and SO100/SO101 versions) were trained with `--action_format=both`: the action expert learns the continuous actions, and the VLM learns to predict the same actions as discrete tokens. Only the pretraining stage, `MolmoAct2-Pretrain`, uses `--action_format=discrete`. The fine-tuning and post-training commands below pass `both` explicitly, because the default of `train_lerobot.py` is `continuous`, which trains no action tokens and also changes what the action expert sees of the prompt. The action tokenizer covers at most 32 action dimensions; use `--action_format=continuous` for a robot with more. `--pad_packed_action_chunks` works only with `continuous`.
 
 ### Smoke Test
 

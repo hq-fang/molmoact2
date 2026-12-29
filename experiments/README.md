@@ -117,7 +117,9 @@ python scripts/generate_depth_annotation.py \
   --camera-key observation.images.primary
 ```
 
-When `LEROBOT_DEPTH_DATA_ROOT` is set, the generator writes to `${LEROBOT_DEPTH_DATA_ROOT}/<repo_id>` by default, matching the training lookup. It writes `buffer_codes` with 100 entries by default, matching training's default `--num_depth_tokens_per_image 100`.
+When `LEROBOT_DEPTH_DATA_ROOT` is set, the generator writes to `${LEROBOT_DEPTH_DATA_ROOT}/<repo_id>` by default, matching the training lookup. It stops when links in the output folder would lead the files elsewhere. It writes `buffer_codes` with 100 entries by default, matching training's default `--num_depth_tokens_per_image 100`.
+
+A second run skips the files that already have depth codes. `--overwrite` writes them again and deletes nothing: files of an earlier run that the new run does not write stay. For a clean start, remove the output folder by hand.
 
 ## Fine-Tuning A New Dataset
 

@@ -22,8 +22,9 @@ import math
 import os
 import shutil
 import sys
+import uuid
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
@@ -696,12 +697,22 @@ class EpisodeImages:
 
 
 def default_output_root(dataset_root: Path, repo_id: str, output_dir: str | None) -> Path:
-    if output_dir:
-        return Path(output_dir).expanduser().resolve()
     depth_root = os.environ.get("LEROBOT_DEPTH_DATA_ROOT")
-    if depth_root:
-        return Path(depth_root).expanduser() / str(repo_id)
-    return dataset_root.with_name(f"{dataset_root.name}_depth")
+    depth_root = Path(depth_root).expanduser().absolute() if depth_root else None
+    if output_dir:
+        output_root = Path(output_dir).expanduser().absolute()
+    elif depth_root:
+        output_root = depth_root / str(repo_id)
+    else:
+        output_root = dataset_root.with_name(f"{dataset_root.name}_depth")
+    # The folder "videos" of an annotation is a link to its source, so `owner/videos` could lead into another dataset
+    if depth_root and output_root.is_relative_to(depth_root):
+        for path in (output_root, *output_root.parents):
+            if path == depth_root:
+                break
+            if path.is_symlink():
+                raise ValueError(f"{path} is a link to {path.resolve()}; choose another --output-dir.")
+    return output_root.resolve() if output_dir else output_root
 
 
 def resolve_checkpoint(path_or_filename: str | None, filename: str) -> Path:
@@ -713,11 +724,22 @@ def resolve_checkpoint(path_or_filename: str | None, filename: str) -> Path:
     return Path(hf_hub_download(repo_id=DEFAULT_DEPTH_REPO, filename=filename, token=_hf_token()))
 
 
+def repo_id_of_local_dataset(root: Path) -> str:
+    """Repo id of a dataset folder: its path below the dataset root, for example ``owner/dataset``."""
+    for base in (os.environ.get("LEROBOT_DATA_ROOT"), HF_LEROBOT_HOME):
+        if base:
+            with suppress(ValueError):
+                relative = root.relative_to(Path(base).expanduser().resolve())
+                if relative.parts:
+                    return relative.as_posix()
+    return root.name
+
+
 def resolve_dataset(repo_id_or_path: str, output_dir: str | None, revision: str | None) -> DatasetLocation:
     maybe_path = Path(repo_id_or_path).expanduser()
     if maybe_path.exists():
         root = maybe_path.resolve()
-        repo_id = root.name
+        repo_id = repo_id_of_local_dataset(root)
     else:
         repo_id = repo_id_or_path
         root = HF_LEROBOT_HOME / repo_id
@@ -736,8 +758,22 @@ def load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text())
 
 
+def replace_file(path: Path, write: Callable[[Path], Any]) -> None:
+    """Write a file under another name and put it in place, so that no link is followed and no half file stays."""
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        write(temporary)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def copy_file(source: str | Path, target: str | Path) -> None:
+    replace_file(Path(target), lambda temporary: shutil.copy2(source, temporary))
+
+
 def write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, indent=4) + "\n")
+    replace_file(path, lambda temporary: temporary.write_text(json.dumps(payload, indent=4) + "\n"))
 
 
 def validate_camera(info: dict[str, Any], camera_key: str) -> str:
@@ -751,6 +787,31 @@ def validate_camera(info: dict[str, Any], camera_key: str) -> str:
     return str(dtype)
 
 
+def check_output_root(dataset_root: Path, output_root: Path) -> None:
+    """Refuse an output folder whose replacement could delete anything but an earlier annotation of this dataset."""
+    output = output_root.expanduser().resolve()
+    protected = [dataset_root, HF_LEROBOT_HOME]
+    protected += [os.environ[name] for name in ("LEROBOT_DATA_ROOT", "LEROBOT_DEPTH_DATA_ROOT") if os.environ.get(name)]
+    for path in protected:
+        path = Path(path).expanduser().resolve()
+        if path == output or path.is_relative_to(output):
+            raise ValueError(f"Output folder {output} contains {path}; choose another --output-dir.")
+    if output.is_relative_to(dataset_root.expanduser().resolve()):
+        raise ValueError(f"Output folder {output} lies inside the source dataset; choose another --output-dir.")
+    for parent in output.parents:
+        if (parent / "meta" / "info.json").exists() and output.relative_to(parent).parts[0] in ("data", "meta", "videos"):
+            raise ValueError(f"Output folder {output} lies inside the dataset {parent}; choose another --output-dir.")
+
+
+def check_no_links(output_root: Path) -> None:
+    """Refuse to write through links in the output folder. Only its folder "videos" may be one."""
+    written = [output_root / name for name in ("meta", "data", "README.md", ".lerobot_download_complete")]
+    for path in written:
+        for candidate in (path, *path.rglob("*")):
+            if candidate.is_symlink():
+                raise ValueError(f"{candidate} is a link to {candidate.resolve()}; choose another --output-dir.")
+
+
 def setup_output_dataset(
     dataset_root: Path,
     output_root: Path,
@@ -761,20 +822,19 @@ def setup_output_dataset(
     vae_image_size: int,
     threshold: float,
     depth_input_size: int,
-    overwrite: bool,
 ) -> None:
-    if overwrite and output_root.exists():
-        shutil.rmtree(output_root)
+    check_output_root(dataset_root, output_root)
+    check_no_links(output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     meta_src = dataset_root / "meta"
     meta_dst = output_root / "meta"
-    shutil.copytree(meta_src, meta_dst, dirs_exist_ok=True)
+    shutil.copytree(meta_src, meta_dst, dirs_exist_ok=True, copy_function=copy_file)
     readme_src = dataset_root / "README.md"
     if readme_src.exists() and not (output_root / "README.md").exists():
-        shutil.copy2(readme_src, output_root / "README.md")
+        copy_file(readme_src, output_root / "README.md")
     marker_src = dataset_root / ".lerobot_download_complete"
     if marker_src.exists():
-        shutil.copy2(marker_src, output_root / ".lerobot_download_complete")
+        copy_file(marker_src, output_root / ".lerobot_download_complete")
 
     videos_src = dataset_root / "videos"
     videos_dst = output_root / "videos"
@@ -1203,7 +1263,7 @@ def process_parquet_file(
     table = table.append_column("depth_codes", pa.array(all_depth_codes, type=pa.list_(pa.int16())))
     table = table.append_column("buffer_codes", pa.array(all_buffer_codes, type=pa.list_(pa.int16())))
     table = table.append_column("depth_updated_mask", pa.array(all_updated_masks, type=pa.list_(pa.bool_())))
-    pq.write_table(table, output_path)
+    replace_file(output_path, lambda temporary: pq.write_table(table, temporary))
     print(f"wrote: {output_path} rows={n_rows}")
 
 
@@ -1253,7 +1313,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-files", type=int, default=None, help="Optional smoke-test limit on data parquet files.")
     parser.add_argument("--num-shards", type=int, default=1, help="Split data parquet files into this many shards.")
     parser.add_argument("--shard-index", type=int, default=0, help="Shard index processed by this worker.")
-    parser.add_argument("--overwrite", action="store_true", help="Overwrite existing output dataset/files.")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help=(
+            "Write every file again that this run covers. Nothing is deleted: files of an earlier run that this run "
+            "does not write stay. Remove the output folder by hand for a clean start."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -1283,7 +1350,6 @@ def main() -> None:
         vae_image_size=args.vae_image_size,
         threshold=args.threshold,
         depth_input_size=args.depth_input_size,
-        overwrite=bool(args.overwrite),
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

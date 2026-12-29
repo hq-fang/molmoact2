@@ -718,7 +718,9 @@ def repo_id_of_local_dataset(root: Path) -> str:
     for base in (os.environ.get("LEROBOT_DATA_ROOT"), HF_LEROBOT_HOME):
         if base:
             with suppress(ValueError):
-                return root.relative_to(Path(base).expanduser().resolve()).as_posix()
+                relative = root.relative_to(Path(base).expanduser().resolve())
+                if relative.parts:
+                    return relative.as_posix()
     return root.name
 
 
@@ -760,6 +762,19 @@ def validate_camera(info: dict[str, Any], camera_key: str) -> str:
     return str(dtype)
 
 
+def check_output_root(dataset_root: Path, output_root: Path) -> None:
+    """Refuse an output folder whose replacement could delete anything but an earlier annotation of this dataset."""
+    output = output_root.expanduser().resolve()
+    protected = [dataset_root, HF_LEROBOT_HOME]
+    protected += [os.environ[name] for name in ("LEROBOT_DATA_ROOT", "LEROBOT_DEPTH_DATA_ROOT") if os.environ.get(name)]
+    for path in protected:
+        path = Path(path).expanduser().resolve()
+        if path == output or path.is_relative_to(output):
+            raise ValueError(f"Output folder {output} contains {path}; choose another --output-dir.")
+    if output.is_relative_to(dataset_root.expanduser().resolve()):
+        raise ValueError(f"Output folder {output} lies inside the source dataset; choose another --output-dir.")
+
+
 def setup_output_dataset(
     dataset_root: Path,
     output_root: Path,
@@ -772,6 +787,7 @@ def setup_output_dataset(
     depth_input_size: int,
     overwrite: bool,
 ) -> None:
+    check_output_root(dataset_root, output_root)
     if overwrite and output_root.exists():
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True, exist_ok=True)

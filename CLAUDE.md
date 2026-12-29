@@ -4,23 +4,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repo scope
 
-This is the MolmoAct2 release repo. The tracked code under this working directory is:
+This is the MolmoAct2 release repo. It holds two code bases with separate dependencies:
 
-- `examples/droid/host_server_droid.py` — FastAPI inference server for `allenai/MolmoAct2-DROID` (2 cams, 8-D state, `norm_tag="franka_droid"`, default port 8000).
-- `examples/yam/host_server_yam.py` — same shape, but for `allenai/MolmoAct2-BimanualYAM` (3 cams `[top, left, right]`, 14-D state, `norm_tag="yam_dual_molmoact2"`, default port 8202).
+- **Policy servers and simulation (repo root, root `pyproject.toml`)**
+  - `examples/droid/host_server_droid.py` — FastAPI inference server for `allenai/MolmoAct2-DROID` (2 cams, 8-D state, `norm_tag="franka_droid"`, default port 8000).
+  - `examples/yam/host_server_yam.py` — same shape, but for `allenai/MolmoAct2-BimanualYAM` (3 cams `[top, left, right]`, 14-D state, `norm_tag="yam_dual_molmoact2"`, default port 8202). The rest of `examples/yam/` is the robot side: cameras, robot control and the evaluation launcher, with its own `requirements.txt`.
+  - `sim_eval/` — ManiSkill evaluation that calls a running server over HTTP.
+  - `tests/` — tests of the servers.
+- **Training and evaluation (`experiments/`, `experiments/pyproject.toml`)**
+  - `experiments/olmo/` — model, data and trainer code; `experiments/olmo/hf_model/` is the standalone Hugging Face version of the model that is exported with each checkpoint.
+  - `experiments/launch_scripts/` — training and evaluation entry points; `experiments/scripts/` — conversion, inference and data tools.
+  - `experiments/lerobot/` — a copy of LeRobot 0.5.0 plus an inference-only `molmoact2` policy. `experiments/olmo` puts it first on `sys.path`, so it is used even when another `lerobot` is installed.
+  - `experiments/tests/` — tests of the above.
 
-Untracked but kept locally:
-
-- `logs/inference_script.py` — DROID Polymetis client bridge that talks to `host_server_droid.py` from the NUC driving a Franka. Not tracked in this branch; treat it as the reference wire-format consumer for DROID.
-- `README copy.md` — local snapshot of the pre-cloud-merge README, kept for diff purposes.
-
-The rest of MolmoAct2 (training, fine-tuning, eval) is "coming soon" per the README. The `lerobot/` directory is a submodule (`allenai/lerobot-molmoact2`); evaluation work (e.g. LIBERO replication) happens in there and uses its own README/tooling.
+`lerobot/` (`allenai/lerobot`, branch `molmoact2-policy`), `YAM/` and `EVA_DROID/` are submodules. `lerobot/` is the LeRobot integration for training and deploying MolmoAct2; it is not the copy in `experiments/lerobot/`.
 
 ## Environment
+
+The two code bases cannot share one install: the root needs transformers 4.57.x, `experiments/` needs transformers >=5.3.
+
+Root:
 
 - Python 3.11 and 3.12 are supported; `uv` manages the environment.
 - Torch wheels come from the CUDA-12.8 PyTorch index (configured in `pyproject.toml` under `[tool.uv.sources]`). Don't relax these pins casually — the policy servers target torch 2.11.0 / torchvision 0.26.0 / transformers 4.57.x.
 - After pulling new commits: `uv sync`. After cloning: also `git submodule update --init --recursive`.
+
+`experiments/`:
+
+- Python 3.12 or newer, because the LeRobot copy requires it. Install with `pip` as described in `experiments/README.md`.
 
 ## Common commands
 
@@ -35,9 +46,16 @@ curl http://<host>:8000/act                                                # DRO
 curl http://<host>:8202/act                                                # YAM   health
 ```
 
-Useful server flags: `--dtype {bfloat16,float16,float32}` (default bf16; fp32 needs ~96 GB VRAM), `--device cuda:0`, `--cuda-graph` (~2× faster action expert, +~2 GB VRAM, not safe under concurrent calls), `--no-warmup`.
+Useful server flags: `--dtype {bfloat16,float16,float32}` (default bf16; the model cards report under 16 GB VRAM for bf16 and about 24 GB for fp32), `--device cuda:0`, `--cuda-graph` (~2× faster action expert, +~2 GB VRAM, not safe under concurrent calls), `--no-warmup`.
 
-There is no test suite or linter wired up in this repo.
+Tests (the two suites need the two environments above; no GPU needed):
+
+```bash
+uv run --with pytest python -m pytest tests                                # repo root, root environment
+cd experiments && PYTHONPATH="$PWD:$PWD/lerobot/src" python -m pytest tests # experiments environment
+```
+
+Some tests in `experiments/tests` read a tokenizer or a model config from the Hugging Face Hub and fail offline without a filled cache. No CI or linter is wired up in this repo.
 
 ## Wire protocol (`/act`)
 
@@ -53,7 +71,7 @@ YAM (`examples/yam/host_server_yam.py`):
 - Request: `top_cam`, `left_cam`, `right_cam` (each H,W,3 uint8 RGB — order matters and must match training), `instruction` (str), `state` (14,) float32, plus the same optional fields.
 - Response: `actions` (N, D) float32, `dt_ms` float. Action shape is driven by `norm_stats.json`; don't hardcode it.
 
-`logs/inference_script.py` is the DROID reference client (untracked). There's no YAM bridge in this repo; if you write one, mirror the YAM schema above. The bridge is hand-rolled HTTP (`requests.post`), not auto-generated, so server-schema changes need matching client edits.
+Clients in this repo: `examples/yam/molmoact_client.py` (YAM) and `sim_eval/inference/client.py` (`DroidClient`, `YAMClient`). They are hand-rolled HTTP, not auto-generated, so server-schema changes need matching client edits.
 
 ## Server architecture — non-obvious bits
 

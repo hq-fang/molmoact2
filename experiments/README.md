@@ -254,7 +254,7 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
 
 ### LoRA Fine-Tuning
 
-LoRA fine-tuning injects adapters only into linear layers in the VLM's LLM and ViT. It does not add LoRA adapters to the connector or action expert. With the recipe below, the connector and action expert are instead trained as regular full parameters because `--ft_vlm=true` and `--ft_action_expert=true`; set the corresponding flag to `false` to freeze them. Use LoRA for smaller datasets or similar embodiments.
+LoRA fine-tuning injects adapters into every linear layer of the LLM (including the LM head), the ViT, and the connector. The base weights of these parts, the final layer norm, and the embeddings stay frozen, whatever `--ft_vlm` and `--ft_embedding` say. The action expert gets no adapters: with `--ft_action_expert=true` it is trained as regular full parameters, and `false` freezes it. Use LoRA for smaller datasets or similar embodiments.
 
 ```bash
 export EXP_NAME="molmoact2-my-robot-lora"
@@ -297,8 +297,8 @@ Each LoRA save produces several directories with different purposes:
 | --- | --- |
 | `stepX` | Sharded model, optimizer, and trainer state. Use this directory to resume training at step X. It is not the deployment checkpoint. |
 | `stepX-lora-llm` | LLM PEFT adapter files used as an intermediate input when building the merged checkpoint. This is not a complete MolmoAct2 checkpoint. |
-| `stepX-lora-vision` | ViT PEFT adapter files used as an intermediate input when building the merged checkpoint. This is not a complete MolmoAct2 checkpoint. |
-| `stepX-merged` | Complete unsharded model with the LLM and ViT adapters merged and all trained non-LoRA components, including the action expert. This is the final model checkpoint for inference or export. |
+| `stepX-lora-vision` | ViT and connector PEFT adapter files used as an intermediate input when building the merged checkpoint. This is not a complete MolmoAct2 checkpoint. |
+| `stepX-merged` | Complete unsharded model with the LLM, ViT, and connector adapters merged and the trained action expert. This is the final model checkpoint for inference or export. |
 
 Convert the merged checkpoint to Hugging Face format with:
 

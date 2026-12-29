@@ -17,6 +17,8 @@ pip install -e "./lerobot[async,libero]"
 
 Use `./lerobot[all]` instead of `./lerobot[async,libero]` when you need the full LeRobot hardware and simulator dependency set.
 
+Training also needs an `ffmpeg` binary on `PATH`: with the default `--frame_loading_backend`, `train_lerobot.py` checks TorchCodec at start-up with a short generated video.
+
 Configure local paths for your machine or scheduler:
 
 ```bash

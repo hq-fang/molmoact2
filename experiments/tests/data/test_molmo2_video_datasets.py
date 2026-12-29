@@ -1,11 +1,13 @@
+import json
 import random
+import zipfile
 
 import datasets
 import numpy as np
 import pytest
 
 from launch_scripts.sft import get_training_mixture
-from olmo.data import academic_video_track_datasets, molmo2_video_track_datasets
+from olmo.data import academic_video_track_datasets, molmo2_datasets, molmo2_video_track_datasets
 from olmo.data.dataset import Dataset
 from olmo.data.get_dataset import (
     MOLMO2_VIDEO_DATASETS, get_dataset_by_name, get_dataset_class_by_name
@@ -99,3 +101,44 @@ def test_tracking_example_is_formatted(task, tmp_path, monkeypatch):
     given = [time for time in range(3) if task == "single_point_track" and f'"{time}.0 ' in prompt]
     expected = {"track": [0, 1, 2], "ground": [0, 2]}.get(task) or list(range(given[0] + 1, 3))
     assert [time for time in range(3) if f"{time}.0 1 " in answer] == expected
+
+
+def _koala_download(tmp_path, monkeypatch, members):
+    archive = tmp_path / "koala_meta.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name, content in members.items():
+            zf.writestr(name, content)
+    monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda **kwargs: str(archive))
+    monkeypatch.setattr(molmo2_datasets, "VIDEO_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(molmo2_datasets, "_KOALA_META_DIR", str(tmp_path / "koala_meta"))
+    monkeypatch.setattr(molmo2_datasets, "_koala_yt_to_filename", None)
+    return archive
+
+
+def test_koala_archive_installs_only_its_metadata(tmp_path, monkeypatch):
+    cache = tmp_path / ".molmo2_indices" / "youtube_cc.pkl"
+    cache.parent.mkdir()
+    cache.write_bytes(b"ours")
+    archive = _koala_download(tmp_path, monkeypatch, {
+        "meta/clip_0.json": json.dumps(dict(url="https://www.youtube.com/watch?v=abc")),
+        "meta/index.pkl": "foreign",
+        "meta/../.molmo2_indices/youtube_cc.pkl": "foreign",
+        ".molmo2_indices/youtube_cc.pkl": "foreign",
+        "molmo2_preprocessed.pkl": "foreign",
+    })
+
+    assert molmo2_datasets._get_koala_lookup() == {"abc": "clip_0"}
+
+    assert cache.read_bytes() == b"ours"
+    assert not archive.exists()
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()) == [
+        ".molmo2_indices/youtube_cc.pkl", "koala_meta/clip_0.json"]
+
+
+@pytest.mark.parametrize("members", [
+    {"other/clip_0.json": "{}"}, {"meta/clip_0.json": "{}", "meta/clip_1.json": "not json"}])
+def test_bad_koala_archive_installs_nothing(tmp_path, monkeypatch, members):
+    archive = _koala_download(tmp_path, monkeypatch, members)
+    with pytest.raises(ValueError):
+        molmo2_datasets._download_koala_meta()
+    assert list(tmp_path.iterdir()) == [archive]

@@ -1,4 +1,5 @@
-# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with one corrected message.
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with one corrected message and a checked
+# installation of the Koala metadata.
 import atexit
 import json
 import logging
@@ -6,6 +7,10 @@ import math
 import os
 import pickle
 import random
+import re
+import shutil
+import uuid
+import zipfile
 from collections import defaultdict
 from os.path import join, exists
 from typing import Optional, Tuple
@@ -342,13 +347,40 @@ _KOALA_META_DIR = join(VIDEO_DATA_HOME, "koala_meta") if VIDEO_DATA_HOME else No
 _koala_yt_to_filename = None  # Lazy-loaded: {youtube_id: koala_filename}
 
 
+def _install_koala_meta(zip_path, target_dir):
+    """Install the files `meta/<name>.json` of the archive as `target_dir`, and nothing else of it.
+
+    The folder of the videos also holds our pickle caches, so the archive must not write there.
+    """
+    staging = f"{target_dir}.partial-{uuid.uuid4().hex}"
+    os.makedirs(staging)
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            members = [name for name in zf.namelist() if re.fullmatch(r"meta/[^/\\]+\.json", name)]
+            if not members:
+                raise ValueError(f"{zip_path} holds no meta/*.json files")
+            for name in members:
+                content = zf.read(name)
+                if not isinstance(json.loads(content), dict):
+                    raise ValueError(f"{name} in {zip_path} is not a JSON object")
+                with open(join(staging, name.split("/")[1]), "wb") as f:
+                    f.write(content)
+        try:
+            os.rename(staging, target_dir)
+        except OSError:
+            # Another process has installed the folder in the meantime
+            if not os.path.isdir(target_dir):
+                raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def _download_koala_meta():
-    """Download and extract koala_meta.zip from HF if not already present."""
+    """Download koala_meta.zip from HF and install its metadata files if not already present."""
     if _KOALA_META_DIR is None:
         raise RuntimeError("MOLMO_DATA_DIR is not set. Cannot determine koala metadata dir.")
     if os.path.isdir(_KOALA_META_DIR):
         return
-    import zipfile
     from huggingface_hub import hf_hub_download
     logging.info(f"Downloading koala metadata from {_KOALA_META_HF_REPO}...")
     zip_path = hf_hub_download(
@@ -357,11 +389,10 @@ def _download_koala_meta():
         repo_type="dataset",
         local_dir=VIDEO_DATA_HOME,
     )
-    logging.info(f"Extracting {zip_path} to {VIDEO_DATA_HOME}...")
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(VIDEO_DATA_HOME)
+    logging.info(f"Installing the metadata of {zip_path} in {_KOALA_META_DIR}...")
+    _install_koala_meta(zip_path, _KOALA_META_DIR)
     os.remove(zip_path)
-    logging.info("Koala metadata extraction complete.")
+    logging.info("Koala metadata installation complete.")
 
 
 def _get_koala_lookup():

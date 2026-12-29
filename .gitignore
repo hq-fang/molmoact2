@@ -2,9 +2,10 @@
 
 
 # Local model / data downloads (HF snapshots, checkpoints)
-models/
+# Anchored: experiments/olmo/{data,models} and experiments/tests/data are source folders
+/models/
 checkpoints/
-data/
+/data/
 outputs/
 logs/
 wandb/

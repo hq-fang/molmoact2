@@ -72,7 +72,7 @@ Videos and per-episode camera frames are saved alongside.
 | `--remote-url` | — | Full `/act` endpoint URL (required) |
 | `-e` | — | One or more ManiSkill env IDs |
 | `-n` | `10` | Episodes per task |
-| `--max-episode-steps` | `800` | Step limit per episode |
+| `--max-episode-steps` | `2000` | Step limit per episode |
 | `--language-instruction` | per-env default | Language instruction override |
 | `--n-action-steps` | full chunk | Actions to execute per server call |
 | `--save-video` | `True` | Save rollout videos |

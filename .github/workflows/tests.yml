@@ -1,0 +1,48 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Without this, uv also applies the CUDA index of the root pyproject.toml to experiments/.
+  UV_NO_CONFIG: "1"
+  UV_TORCH_BACKEND: cpu
+
+jobs:
+  experiments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install as in experiments/README.md
+        run: |
+          uv venv --python 3.12
+          uv pip install "./experiments[all]" "./experiments/lerobot[async,libero]" debugpy
+      - name: Run the tests
+        working-directory: experiments
+        env:
+          PYTHONPATH: ${{ github.workspace }}/experiments:${{ github.workspace }}/experiments/lerobot/src
+        run: ../.venv/bin/python -m pytest tests
+
+  servers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the root dependencies with the CPU build of torch
+        run: |
+          uv venv --python 3.12
+          uv pip install --no-sources -r pyproject.toml pytest
+      - name: Run the tests
+        run: .venv/bin/python -m pytest tests

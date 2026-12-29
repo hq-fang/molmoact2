@@ -328,9 +328,11 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
 
 ### Depth Fine-Tuning
 
-For depth-reasoning fine-tuning, start from `allenai/MolmoAct2-Think` and add:
+For depth-reasoning fine-tuning, start from `allenai/MolmoAct2-Think`, generate the depth companion dataset (see [Depth Annotations](#depth-annotations)), and add:
 
 ```bash
+--action_format=both \
+--discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
 --enable_depth_reasoning=true \
 --num_depth_tokens=128 \
 --num_depth_tokens_per_image=100 \
@@ -341,6 +343,8 @@ For depth-reasoning fine-tuning, start from `allenai/MolmoAct2-Think` and add:
 --style_robot_depth=0.0 \
 --style_robot_depth_action=1.0
 ```
+
+`--action_format=both` is required: the depth codes are part of the answer text, which `--action_format=continuous` (the default) does not build. `--pad_packed_action_chunks` supports only `--action_format=continuous`, so leave it out of depth runs. `allenai/MolmoAct2-Think` has no depth gate; the two gate flags add one with a fresh initialization.
 
 ## Application
 
@@ -486,8 +490,6 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --separate_vlm_dataloader=true \
   --skip_missing_vlm_examples=true \
   --packing=true \
-  --pad_packed_action_chunks=true \
-  --packed_action_chunk_cap=5 \
   --crop_mode=resize \
   --ft_embedding=added_tokens \
   --ft_vlm=true \
@@ -499,6 +501,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --frame_loading_backend=torchcodec_exact \
   --use_annotated_task=true \
   --sample_annotated_task=false \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --num_depth_tokens=128 \
   --enable_depth_reasoning=true \
   --num_depth_tokens_per_image=100 \
@@ -583,6 +587,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --frame_loading_backend=torchcodec_exact \
   --use_annotated_task=false \
   --sample_annotated_task=false \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --num_depth_tokens=128 \
   --enable_depth_reasoning=true \
   --num_depth_tokens_per_image=100 \

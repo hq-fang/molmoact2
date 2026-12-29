@@ -500,7 +500,8 @@ class RoboPoint(DatasetBase):
 
     Data sources:
     - region_ref/object_ref (667K): Points [(x, y), ...] → style="pointing", prompt is the original question
-    - coco (100K): Boxes [(x, y, w, h), ...] → style="detection", label is the object of the original question
+    - coco (100K): Boxes [(x, y, w, h), ...] around the centre (x, y) → style="detection", label is the object of
+      the original question
     - coco/ocr_vqa/gqa/text_vqa (598K): Text answers → style="user_qa"
     """
 
@@ -541,7 +542,7 @@ class RoboPoint(DatasetBase):
 
     @staticmethod
     def _pointing_question(question: str) -> str:
-        """The question without its last sentence, which asks for a list of tuples between 0 and 1."""
+        """The question without the format instructions at its end, which ask for a list of tuples between 0 and 1."""
         return re.split(r"\s*Your answer should be formatted as", question, maxsplit=1)[0]
 
     @staticmethod
@@ -572,7 +573,8 @@ class RoboPoint(DatasetBase):
     def get(self, item, rng):
         row = self.data[item]
 
-        image_path = join(self.PATH, "images", row["image"])
+        # Some text questions come without an image
+        image = dict(image=join(self.PATH, "images", row["image"])) if "image" in row else {}
 
         convs = row["conversations"]
         question = convs[0]["value"].replace("<image>", "").strip()
@@ -583,17 +585,17 @@ class RoboPoint(DatasetBase):
             # Parse point/box tuples from answer
             points = parse_point_tuples(answer_str)
 
-            if len(points) > 0:
+            # A flat list is one box that answers a text question, see below
+            if len(points) > 0 and points.ndim == 2:
                 # Check if it's boxes (x, y, w, h) or points (x, y)
                 if points.shape[1] == 4:
-                    # Boxes: convert (x, y, w, h) → (x1, y1, x2, y2) format
-                    boxes = points.copy()
-                    boxes[:, 2] = boxes[:, 0] + boxes[:, 2]  # x2 = x + w
-                    boxes[:, 3] = boxes[:, 1] + boxes[:, 3]  # y2 = y + h
-                    boxes_scaled = boxes * 100
+                    # Boxes: (x, y) is the centre of the object, convert to (x1, y1, x2, y2)
+                    centers, half_sizes = points[:, :2], points[:, 2:] / 2
+                    boxes = np.concatenate([centers - half_sizes, centers + half_sizes], axis=1)
+                    boxes_scaled = np.clip(boxes, 0, 1) * 100
 
                     return dict(
-                        image=image_path,
+                        **image,
                         boxes=boxes_scaled,
                         box_scale=100,
                         label=self._detection_label(question),
@@ -605,7 +607,7 @@ class RoboPoint(DatasetBase):
                     points_scaled = points * 100
 
                     return dict(
-                        image=image_path,
+                        **image,
                         question=self._pointing_question(question),
                         points=points_scaled,
                         point_scale=100,
@@ -616,7 +618,7 @@ class RoboPoint(DatasetBase):
 
         # Text QA format - use user_qa (in DEMO_STYLES, no tag)
         return dict(
-            image=image_path,
+            **image,
             question=question,
             answer=answer_str,
             style="user_qa",

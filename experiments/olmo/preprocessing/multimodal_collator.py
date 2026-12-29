@@ -448,7 +448,13 @@ class MMCollator:
                 tensors["states"] = torch.from_numpy(np.concatenate(state_rows, axis=0)).to(torch.float32)
             return tensors
 
-        def _stack_optional_dense(key: str, torch_dtype: torch.dtype, numpy_dtype=None, legacy_key: Optional[str] = None):
+        def _stack_optional_dense(
+            key: str,
+            torch_dtype: torch.dtype,
+            numpy_dtype=None,
+            legacy_key: Optional[str] = None,
+            missing_value=None,
+        ):
             values = []
             for ex in batch:
                 value = ex.get(key)
@@ -459,7 +465,10 @@ class MMCollator:
             if not any(present):
                 return
             if not all(present):
-                raise ValueError(f"Examples in batch are missing key '{key}'")
+                if missing_value is None:
+                    raise ValueError(f"Examples in batch are missing key '{key}'")
+                shape = np.shape(values[present.index(True)])
+                values = [np.full(shape, missing_value) if value is None else value for value in values]
             arrays = []
             for value in values:
                 arr = np.asarray(value)
@@ -609,8 +618,9 @@ class MMCollator:
         if packed_depth_tensors is not None:
             out.update(packed_depth_tensors)
         else:
-            _stack_optional_dense("depth_updated_mask", torch.bool, numpy_dtype=np.bool_)
-            _stack_optional_dense("depth_buffer_codes", torch.long, numpy_dtype=np.int64)
+            # Depth and action-only examples share a batch, so rows without depth are filled as in packed batches.
+            _stack_optional_dense("depth_updated_mask", torch.bool, numpy_dtype=np.bool_, missing_value=False)
+            _stack_optional_dense("depth_buffer_codes", torch.long, numpy_dtype=np.int64, missing_value=-1)
 
         out["input_ids"] = out.pop("input_tokens")
         if "target_tokens" in out:

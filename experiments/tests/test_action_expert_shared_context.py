@@ -1,6 +1,7 @@
 import pytest
 import torch
 
+from olmo.models.molmoact2.molmoact2 import MolmoAct2, MolmoAct2Config
 from olmo.nn.action_expert import ActionExpert, ActionExpertConfig
 
 FLOW_SAMPLES = 3
@@ -56,3 +57,30 @@ def test_context_batch_must_divide_the_action_batch():
 
     with pytest.raises(ValueError, match="not a multiple of the context batch"):
         expert(actions[:5], timesteps[:5], **context)
+
+
+def test_non_finite_context_is_reported_with_its_action_chunk():
+    config = MolmoAct2Config(max_action_dim=5, action_horizon=4)
+    model = MolmoAct2.__new__(MolmoAct2)
+    torch.nn.Module.__init__(model)
+    model.config = config
+    model.action_expert = _expert_and_inputs(False)[0]
+    chunks = 3
+    kv_states = [(torch.randn(chunks, 7, 16), torch.randn(chunks, 7, 16)) for _ in range(2)]
+    kv_states[0][0][2, 0, 0] = float("nan")
+
+    with pytest.raises(RuntimeError, match=r"suspect_base_batch_rows=\[2\]"):
+        model._compute_flow_matching_loss(
+            actions=torch.randn(chunks, 4, 5),
+            layer_states=None,
+            layer_kv_states=kv_states,
+            encoder_attention_mask=torch.ones(chunks, 7, dtype=torch.bool),
+            action_horizon_is_pad=None,
+            action_dim_is_pad=None,
+            states=None,
+            packed_batch_idx=None,
+            packed_example_ids=None,
+            packed_action_chunk_is_valid=None,
+            subsegment_ids=None,
+            num_flow_timesteps=4,
+        )

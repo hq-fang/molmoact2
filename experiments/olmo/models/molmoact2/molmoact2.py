@@ -1185,7 +1185,8 @@ class MolmoAct2(Molmo2):
                         for part in bad_rows_match.group(1).split(",")
                         if part.strip()
                     ]
-                    suspect_base_rows = sorted({row // num_flow_timesteps for row in raw_rows})
+                    # The context has one row per action chunk, not one per flow sample.
+                    suspect_base_rows = sorted(set(raw_rows))
                 raise RuntimeError(
                     f"{exc_message}, num_flow_timesteps={num_flow_timesteps}, "
                     f"suspect_base_batch_rows={suspect_base_rows}, "

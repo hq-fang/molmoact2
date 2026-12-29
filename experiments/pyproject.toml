@@ -78,6 +78,7 @@ serve = [
     "uvicorn",
     "gradio",
     "fastapi",
+    "cloudflared-tunnel",
 ]
 all = [
     "ai2-molmo[dev,train,serve]",

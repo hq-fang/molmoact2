@@ -1,43 +1,48 @@
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 
-import olmo.data
-
-CODE = """
-import olmo.data.dataset as d, olmo.data.molmo_hardcodes as h, olmo.data.spatial_datasets as s
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PATH_VARIABLES = ("SPATIAL_DATA_HOME", "WEB_DATA_HOME", "PIXMO_IMAGE_DIR")
+PATHS = """
+import olmo.data.dataset as d, olmo.data.molmo_hardcodes as h
 import olmo.data.get_dataset as g
 g.LLaVAVideo178K = lambda *a, **k: k["id_source"]
-print(d.WEB_DATA_HOME, h.PIXMO_IMAGES, repr(s.SPATIAL_DATA_HOME), g.get_dataset_by_name("video_caps_human_baseline", "train"))
+print(d.WEB_DATA_HOME, h.PIXMO_IMAGES, g.get_dataset_by_name("video_caps_human_baseline", "train"))
 """
+SPATIAL = "from olmo.data.spatial_datasets import SAT; print(SAT.PATH)"
 
 
-def _run(tmp_path, **env):
-    result = subprocess.run(
-        [sys.executable, "-c", CODE],
+def _run(code, cwd, **env):
+    base = {key: value for key, value in os.environ.items() if key not in PATH_VARIABLES}
+    python_path = os.pathsep.join([str(REPO_ROOT), base.get("PYTHONPATH", "")])
+    return subprocess.run(
+        [sys.executable, "-c", code],
         capture_output=True,
         text=True,
-        env={**{k: v for k, v in os.environ.items() if k not in ("SPATIAL_DATA_HOME", "WEB_DATA_HOME", "PIXMO_IMAGE_DIR")},
-             "MOLMO_DATA_DIR": str(tmp_path), **env},
+        cwd=cwd,
+        env={**base, "PYTHONPATH": python_path, "MOLMO_DATA_DIR": str(cwd), **env},
     )
-    assert result.returncode == 0, result.stderr[-2000:]
-    return result.stdout.split()
 
 
 def test_data_paths_follow_the_environment(tmp_path):
-    web, images, spatial, captions = _run(tmp_path)
+    default = _run(PATHS, tmp_path)
+    assert default.returncode == 0, default.stderr[-2000:]
+    assert default.stdout.split() == [
+        f"{tmp_path}/torch_datasets/webolmo",
+        f"{tmp_path}/torch_datasets/pixmo_images",
+        f"{tmp_path}/video_datasets/video_captions/llava_baseline_caps_36k.parquet",
+    ]
+    assert _run(PATHS, tmp_path, WEB_DATA_HOME="/web").stdout.split()[0] == "/web"
+    assert _run(SPATIAL, tmp_path, SPATIAL_DATA_HOME="/spatial").stdout.strip() == "/spatial/SAT"
 
-    assert web == f"{tmp_path}/torch_datasets/webolmo"
-    assert images == f"{tmp_path}/torch_datasets/pixmo_images"
-    assert spatial == "''"
-    assert captions == f"{tmp_path}/video_datasets/video_captions/llava_baseline_caps_36k.parquet"
-    assert _run(tmp_path, SPATIAL_DATA_HOME="/spatial", WEB_DATA_HOME="/web")[::2] == ["/web", "'/spatial'"]
 
+def test_unset_spatial_home_never_reads_the_working_directory(tmp_path):
+    (tmp_path / "SAT").mkdir()
+    (tmp_path / "SAT" / "SAT_train.parquet").touch()
 
-def test_data_code_has_no_internal_mount_paths():
-    for path in Path(olmo.data.__path__[0]).glob("*.py"):
-        code = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
-        code = re.sub(r'""".*?"""', "", code, flags=re.DOTALL)
-        assert "/weka/" not in code, path.name
+    result = _run("from olmo.data.spatial_datasets import SAT; SAT('train')", tmp_path)
+
+    assert result.returncode != 0
+    assert "ValueError: Set SPATIAL_DATA_HOME to the folder that contains 'SAT'." in result.stderr

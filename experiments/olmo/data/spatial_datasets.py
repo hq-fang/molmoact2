@@ -32,8 +32,18 @@ logger = logging.getLogger(__name__)
 
 # Spatial datasets path
 SPATIAL_DATA_HOME = os.environ.get("SPATIAL_DATA_HOME", "")
-if not SPATIAL_DATA_HOME:
-    logger.warning("SPATIAL_DATA_HOME is not set, loading spatial datasets will fail")
+
+
+class SpatialDataPath:
+    """Folder of a dataset below SPATIAL_DATA_HOME, which must be set before the folder is used."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __get__(self, instance, owner=None) -> str:
+        if not SPATIAL_DATA_HOME:
+            raise ValueError(f"Set SPATIAL_DATA_HOME to the folder that contains {self.name!r}.")
+        return join(SPATIAL_DATA_HOME, self.name)
 
 
 def load_image_from_bytes(image_bytes: bytes) -> np.ndarray:
@@ -206,7 +216,7 @@ class SAT(Dataset):
     - question_type: string (camera_motion, counting, direction, other)
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "SAT")
+    PATH = SpatialDataPath("SAT")
 
     def __init__(self, split: str = "train", sample: int = None, keep_in_memory: bool = False):
         assert split in ["train", "val", "test", "static"], f"Invalid split: {split}"
@@ -309,7 +319,7 @@ class SIMSVSI(DatasetBase):
     - fmt: "oe" (open-ended) or "mc" (multiple choice)
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "SIMS-VSI")
+    PATH = SpatialDataPath("SIMS-VSI")
 
     # Question type categories
     DIRECTION_TYPES = ["obj_rel_direction_easy", "obj_rel_direction_medium", "obj_rel_direction_hard"]
@@ -406,7 +416,7 @@ class VSI590K(DatasetBase):
     - question_type: string
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "VSI-590K")
+    PATH = SpatialDataPath("VSI-590K")
 
     def __init__(self, split: str = "train", sample: int = None, media_type: str = None):
         """
@@ -504,7 +514,7 @@ class RoboPoint(DatasetBase):
     - coco/ocr_vqa/gqa/text_vqa (598K): Text answers → style="user_qa"
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "RoboPoint")
+    PATH = SpatialDataPath("RoboPoint")
 
     def __init__(self, split: str = "train", sample: int = None, task_type: str = None):
         """
@@ -634,7 +644,7 @@ class SenseNovaSI(DatasetBase):
     - conversations: QA about spatial matching
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "SenseNova-SI-800K")
+    PATH = SpatialDataPath("SenseNova-SI-800K")
 
     def __init__(self, split: str = "train", sample: int = None):
         self.jsonl_path = join(self.PATH, "SenseNova-SI-800K.jsonl")
@@ -689,7 +699,7 @@ class VSTP(Dataset):
     Uses lazy loading to avoid loading all parquet files into memory at once.
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "VST-500K")
+    PATH = SpatialDataPath("VST-500K")
 
     SI_TASKS = ["si_depth_comparison", "si_distance", "si_measurement", "si_scene_caption"]
     MI_TASKS = ["mi_camera_motion", "mi_correspondence", "mi_object_object_relation", "mi_scene_caption"]
@@ -871,7 +881,7 @@ class RefSpatialVQA(DatasetBase):
     - Keeps: yes/no, left/right, size comparison, etc.
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "RefSpatial")
+    PATH = SpatialDataPath("RefSpatial")
     SUBSETS = ["2D", "3D", "Simulator"]
 
     def __init__(self, split: str = "train", sample: int = None, subset: str = None):
@@ -971,7 +981,7 @@ class RefSpatialPoint(DatasetBase):
     - The prompt is the original question with its candidate points
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "RefSpatial")
+    PATH = SpatialDataPath("RefSpatial")
     SUBSETS = ["2D", "3D", "Simulator"]
 
     def __init__(self, split: str = "train", sample: int = None, subset: str = None):
@@ -1078,7 +1088,7 @@ class RefSpatial(DatasetBase):
     Note: Consider using RefSpatialVQA (non-coordinate) or RefSpatialPoint (coordinate->pointing) instead.
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "RefSpatial")
+    PATH = SpatialDataPath("RefSpatial")
     SUBSETS = ["2D", "3D", "Simulator"]
 
     def __init__(self, split: str = "train", sample: int = None,
@@ -1201,7 +1211,7 @@ class CLEVR(DatasetBase):
     Question types: count, exist, compare_integer, compare_attribute, query_attribute
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "CLEVR/CLEVR_v1.0")
+    PATH = SpatialDataPath("CLEVR/CLEVR_v1.0")
 
     def __init__(self, split: str = "train", sample: int = None):
         self.json_path = join(self.PATH, f"questions/CLEVR_{split}_questions.json")
@@ -1246,7 +1256,7 @@ class Rel3D(DatasetBase):
     Images are stored compressed in H5 files, decoded with cv2.imdecode.
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "Rel3D/data")
+    PATH = SpatialDataPath("Rel3D/data")
 
     # Question templates for different predicates
     QUESTION_TEMPLATES = [
@@ -1367,7 +1377,7 @@ class GRiD3D(DatasetBase):
     - Programmatically generated (NOT VLM-generated)
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "GRiD-3D/grid-3d")
+    PATH = SpatialDataPath("GRiD-3D/grid-3d")
 
     def __init__(self, split: str = "train", sample: int = None):
         self.questions_path = join(self.PATH, "questions.json")
@@ -1440,7 +1450,7 @@ class MindCube(DatasetBase):
     - NOT VLM-generated
     """
 
-    PATH = join(SPATIAL_DATA_HOME, "MindCube/data")
+    PATH = SpatialDataPath("MindCube/data")
 
     def __init__(self, split: str = "train", sample: int = None):
         if split == "train":
@@ -1539,7 +1549,7 @@ class CosmosReason1(DatasetBase):
     annotations are in task_metadata with shorter answers. Use use_human_annotations=True
     to use human annotations instead.
     """
-    PATH = join(SPATIAL_DATA_HOME, "Cosmos-Reason1")
+    PATH = SpatialDataPath("Cosmos-Reason1")
 
     def __init__(self, split: str = "train", sample: int = None,
                  subset: str = None, task_type: str = None,

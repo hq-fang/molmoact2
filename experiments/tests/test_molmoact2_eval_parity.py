@@ -86,6 +86,29 @@ def test_native_chunk_api_returns_environment_space_actions_once():
     assert robot_processor.calls == 1
 
 
+@pytest.mark.parametrize("instruction", ["Put the cup on the table.", "Open the drawer. Close it!", "fold the towel"])
+def test_native_policy_gives_the_model_the_instruction_text_of_training(instruction):
+    from olmo.data.lerobot_wrapper import _normalize_question_text
+
+    policy = object.__new__(MolmoAct2Policy)
+    handles = SimpleNamespace(
+        add_control_tokens=False,
+        add_setup_tokens=False,
+        default_style="robot_action",
+        inference_action_mode="continuous",
+        norm_tag="",
+        num_state_tokens=256,
+        robot_processor=None,
+        state_format="discrete",
+    )
+
+    def messages(text):
+        example = {"image": np.zeros((2, 2, 3), dtype=np.uint8), "state": np.zeros(2), "prompt": text}
+        return policy._combine_history_examples([example], handles)["messages"]
+
+    assert str(messages(instruction)) == str(messages(_normalize_question_text(instruction)))
+
+
 def test_hf_backend_loads_custom_action_processor_without_model_config(tmp_path, monkeypatch):
     (tmp_path / "processor_config.json").write_text(
         '{"auto_map":{"AutoProcessor":"processing_action_tokenizer.UniversalActionProcessor"},'

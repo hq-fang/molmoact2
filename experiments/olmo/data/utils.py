@@ -1,43 +1,22 @@
-# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with checks added to the downloads.
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, reduced to the downloads, with checks added.
 import hashlib
 import json
 import logging
-import multiprocessing
 import os
 import shutil
 import tarfile
 import tempfile
 import uuid
 import zipfile
-from io import BytesIO
 from os.path import dirname, join, exists
 from pathlib import Path
-from typing import Tuple, Iterable, List, Set
 
-import PIL
-import datasets
-import numpy as np
 import requests
-from PIL.ImageFile import ImageFile
 from tqdm import tqdm
 
-from olmo.io import write_file, dir_is_empty
+from olmo.io import dir_is_empty
 
 log = logging.getLogger(__name__)
-
-
-def save_local_dataset(dataset: datasets.Dataset, location: str, n_procs, n_val=None):
-    if len(dataset) == 0:
-        raise ValueError("Given an empty dataset")
-    if n_val:
-        split = dataset.train_test_split(test_size=n_val, seed=96817)
-        dataset = datasets.DatasetDict(train=split["train"], validation=split["test"])
-    logging.info(f"Preparing local HF dataset at {location}...")
-    if exists(location):
-        logging.info(f"{location} already exists, it will be removed")
-        shutil.rmtree(location)
-    dataset.save_to_disk(location)
-    logging.info("Done")
 
 
 def _staging_dir(location, name):
@@ -265,61 +244,3 @@ def _download_file(url, filename):
     # The length counts the bytes on the wire, which differ from the ones written if the server compresses
     if total_size and "content-encoding" not in response.headers and received != total_size:
         raise RuntimeError(f"Got {received} of {total_size} bytes from {url}")
-
-
-def setup_pil():
-    PIL.Image.MAX_IMAGE_PIXELS = None
-    ImageFile.LOAD_TRUNCATED_IMAGES = True
-
-
-def save_image(args) -> Tuple[str, bool]:
-    image: PIL.Image.Image = args[0]
-    filename: str = args[1]
-
-    if isinstance(image, bytes):
-        image_bytes = image
-    else:
-        assert isinstance(image, PIL.Image.Image), \
-            f"{filename}: Expected a PIL image, got {type(image)}"
-        buffer = BytesIO()
-        image.save(buffer, format="PNG")
-        image_bytes = buffer.getvalue()
-    write_file(
-        os.path.dirname(filename),
-        os.path.basename(filename),
-        image_bytes,
-        save_overwrite=True
-    )
-    return filename
-
-
-def save_images(
-    pil_images: Iterable[PIL.Image.Image],
-    filenames: List[str],
-    n_procs: int = 1,
-) -> Set[str]:
-    if n_procs != 1:
-        def _iter():
-            with multiprocessing.Pool(processes=n_procs, initializer=setup_pil) as pool:
-                for val in pool.imap_unordered(save_image, zip(pil_images, filenames)):
-                    yield val
-    else:
-        setup_pil()
-        def _iter():
-            for val in zip(pil_images, filenames):
-                yield save_image(val)
-
-    pbar = tqdm(total=len(filenames), desc="Saving images")
-    saved_images = set()
-    for val in _iter():
-        saved_images.add(val[0])
-        pbar.update(1)
-    pbar.close()
-    logging.info(
-        f"Saved {len(saved_images)}/{len(filenames)} ({len(saved_images)/len(filenames) * 100:0.2f}%) images")
-    return saved_images
-
-
-def make_random_state(seed: int, *seeds: int) -> np.random.RandomState:
-    ss = np.random.SeedSequence(seed, spawn_key=seeds)
-    return np.random.RandomState(np.random.MT19937(ss))

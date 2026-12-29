@@ -236,7 +236,7 @@ class FrameSampler:
                     else:
                         min_fps = 6
             else:
-                min_fps = float(re.fullmatch("uniform_last_frame_min_([0-9\.]+)fps", self.frame_sample_mode).group(1))
+                min_fps = float(re.fullmatch(r"uniform_last_frame_min_([0-9\.]+)fps", self.frame_sample_mode).group(1))
             duration = total_frames / video_fps
             if total_frames <= 2:
                 return None, np.arange(total_frames, dtype=np.int64), None

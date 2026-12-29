@@ -215,7 +215,7 @@ def lerobot_tag_sampling_rate_metrics(
 
 @dataclass
 class BeakerLogger:
-    WANDB_REGEX = ".*( \(https://wandb.ai/.*\))$"
+    WANDB_REGEX = r".*( \(https://wandb.ai/.*\))$"
     beaker: Beaker
     experiment_id: str
     log_interval: int

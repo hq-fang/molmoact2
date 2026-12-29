@@ -1,0 +1,73 @@
+import datasets
+import numpy as np
+import pytest
+
+from launch_scripts.sft import get_training_mixture
+from olmo.data.dataset import Dataset
+from olmo.data.get_dataset import (
+    MOLMO2_VIDEO_DATASETS, get_dataset_by_name, get_dataset_class_by_name
+)
+from olmo.data.video_loader import VideoFrames
+from olmo.models.molmo.data_formatter import DataFormatter
+from scripts.download_datasets import DATASET_GROUPS
+
+
+@pytest.fixture(autouse=True)
+def _data_dir(monkeypatch):
+    monkeypatch.setenv("MOLMO_DATA_DIR", "/unused/molmo-data")
+
+
+def _mixture_names(mixture):
+    return [dataset.dataset_name for group in get_training_mixture(mixture) for dataset in group.datasets]
+
+
+@pytest.mark.parametrize("mixture", ["molmo2", "molmo2_embodied_spatial_mix_50", "spatial-all-v4"])
+def test_mixture_names_resolve(mixture):
+    for name in _mixture_names(mixture):
+        assert issubclass(get_dataset_class_by_name(name), Dataset), name
+
+
+@pytest.mark.parametrize("group", ["video_tracking", "video_pointing"])
+def test_download_group_names_resolve(group):
+    for name in DATASET_GROUPS[group]:
+        assert issubclass(get_dataset_class_by_name(name), Dataset), name
+
+
+def test_public_video_datasets_can_be_downloaded():
+    for name in MOLMO2_VIDEO_DATASETS:
+        download = get_dataset_class_by_name(name).download
+        assert download.__func__ is not Dataset.download.__func__, name
+
+
+@pytest.mark.parametrize("task", ["track", "ground", "single_point_track"])
+def test_tracking_example_is_formatted(task, tmp_path, monkeypatch):
+    cls = get_dataset_class_by_name(f"mevis_{task}")
+    monkeypatch.setattr(cls, "LOCAL_DIR", str(tmp_path / "tracking"))
+    monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path / "videos"))
+    frames = [
+        dict(frame=frame, time=frame / 6, points=[dict(id="7", point=[10.0 + frame, 20.0], occluded=False)])
+        for frame in (0, 6, 12)
+    ]
+    datasets.Dataset.from_list([
+        dict(id="a", video="clip", expression="the red car", fps=6, sampling_fps=1, width=100, height=50,
+             mask_id=["7"], frame_trajectories=frames)
+    ]).save_to_disk(cls._get_local_dir(task, "train"))
+
+    dataset = get_dataset_by_name(f"mevis_{task}", "train")
+    example = dataset.get(0, np.random.RandomState(0))
+
+    assert len(dataset) == 1
+    assert example["video"] == str(tmp_path / "videos" / "train" / "videos" / "clip.mp4")
+    assert example["metadata"]["sampler_overrides"]["candidate_sampling_fps"] == [1, 2, 3, 6]
+    example["video"] = VideoFrames(np.zeros((3, 50, 100, 3), np.uint8), np.arange(3.0), target_fps=1)
+    formatter = DataFormatter(
+        prompt_templates="uber_model_v2", message_format="qwen3", system_prompt="demo_or_style_v2",
+        pointing_format="html-v2")
+    (prompt, answer), = formatter(example, True, False, np.random.RandomState(0))[0]
+    assert "the red car" in prompt
+    assert "the red car" in answer
+    # `track` answers with every sampled frame, `ground` with the first and the last one, and
+    # `single_point_track` with the frames after the one that the prompt gives the point for
+    given = [time for time in range(3) if task == "single_point_track" and f'"{time}.0 ' in prompt]
+    expected = {"track": [0, 1, 2], "ground": [0, 2]}.get(task) or list(range(given[0] + 1, 3))
+    assert [time for time in range(3) if f"{time}.0 1 " in answer] == expected

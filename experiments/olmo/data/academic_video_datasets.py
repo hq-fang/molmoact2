@@ -1,3 +1,5 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a.
+# These are the classes that the training mixtures use, with fixes.
 """Academic video datasets that are part of the Molmo2 training data.
 
 `download` fetches the annotations that are public. Most videos have to be downloaded by hand: the
@@ -10,8 +12,6 @@ import os
 import random
 import subprocess
 import sys
-import tarfile
-import zipfile
 from collections import defaultdict
 from os.path import join, exists
 from pathlib import Path
@@ -21,14 +21,16 @@ import datasets
 import imageio.v3 as iio
 import numpy as np
 import pandas as pd
-import requests
 from huggingface_hub import hf_hub_download, snapshot_download
 from tqdm import tqdm
 
 from olmo import tokenizer
 from olmo.data.dataset import Dataset, DatasetBase, VIDEO_DATA_HOME
 from olmo.data.molmo2_datasets import sample_random_clip
-from olmo.data.utils import maybe_download_and_unzip, maybe_download_file, maybe_download_and_untar
+from olmo.data.utils import (
+    check_output_path, extract_once, maybe_download_and_unzip, maybe_download_file, maybe_download_and_untar,
+    output_file, write_json
+)
 from olmo.io import list_directory, file_exists, read_file, glob as olmo_glob
 from olmo.torch_util import get_global_rank
 from olmo.util import resource_path, flatten_lists, set_example_style, split_into_groups
@@ -63,7 +65,8 @@ def _create_video_from_frame_range(frames_dir, start_frame, end_frame, fps=3, pa
                 padded[:h, :w] = frame
                 frame = padded
         frames.append(frame)
-    iio.imwrite(output_path, frames, fps=fps, codec='libx264')
+    with output_file(output_path) as temporary:
+        iio.imwrite(temporary, frames, fps=fps, codec='libx264')
     return output_path
 
 
@@ -140,21 +143,10 @@ class QVHighlights(DatasetBase):
 
     @classmethod
     def download(cls, n_procs=1):
-        maybe_download_and_untar(cls.data_path, cls.dataset_url)
+        maybe_download_and_untar(cls.data_path, cls.dataset_url, expected_dir="videos")
 
-        if not exists(os.path.join(cls.data_path, "highlight_val_release.jsonl")):
-            response = requests.get(cls.val_json, stream=True)
-            response.raise_for_status()
-            with open(os.path.join(cls.data_path, "highlight_val_release.jsonl"), "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
-
-        if not exists(os.path.join(cls.data_path, "highlight_train_release.jsonl")):
-            response = requests.get(cls.train_json, stream=True)
-            response.raise_for_status()
-            with open(os.path.join(cls.data_path, "highlight_train_release.jsonl"), "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
+        for url in (cls.val_json, cls.train_json):
+            maybe_download_file(url, join(cls.data_path, os.path.basename(url)))
 
     def __init__(self, split, minimum=0.0):
         self.download()
@@ -314,35 +306,25 @@ class LLaVAVideoAcademic(DatasetBase):
 
     @classmethod
     def download(cls, n_procs=1):
-        if not exists(os.path.join(cls.data_path, "README.md")):
-            log.info(f"Downloading LLaVAVideo178K for its academic subsets...")
-            snapshot_download(
-                repo_id="lmms-lab/LLaVA-Video-178K",
-                repo_type="dataset",
-                allow_patterns=["README.md"] + [
-                    f"{config['config_name']}/*" for config in cls.data_subset_config["configs"]],
-                local_dir=cls.data_path,
-                max_workers=n_procs
-            )
-
-            for config_item in cls.data_subset_config.get('configs', []):
-                dir_name = config_item['config_name']
-                dir_path = join(cls.data_path, dir_name)
-
-                for target_file in os.listdir(dir_path):
-                    if "tar.gz" in target_file:
-                        target_file_path = join(dir_path, target_file)
-
-                        with tarfile.open(target_file_path, 'r:*') as tar_ref:
-                            # Get list of members to extract for progress tracking
-                            members = tar_ref.getmembers()
-
-                            # Extract with progress bar
-                            with tqdm(total=len(members), desc="  Files", unit="file", leave=False) as extract_pbar:
-                                for member in members:
-                                    tar_ref.extract(member, dir_path)
-                                    extract_pbar.update(1)
-
+        complete = join(cls.data_path, ".complete")
+        if exists(complete):
+            return
+        log.info(f"Downloading LLaVAVideo178K for its academic subsets...")
+        folders = [config["config_name"] for config in cls.data_subset_config["configs"]]
+        snapshot_download(
+            repo_id="lmms-lab/LLaVA-Video-178K",
+            repo_type="dataset",
+            allow_patterns=["README.md"] + [f"{folder}/*" for folder in folders],
+            local_dir=cls.data_path,
+            max_workers=n_procs
+        )
+        for folder in folders:
+            folder = join(cls.data_path, folder)
+            for name in sorted(os.listdir(folder)):
+                if name.endswith(".tar.gz"):
+                    extract_once(join(folder, name), folder)
+        with output_file(complete):
+            pass
 
     def __init__(self, split, answer_type="multi_choice", flat=False, max_per_video=None):
         assert split == "train"
@@ -664,8 +646,7 @@ class ActivityNet(DatasetBase):
             for vid in caption_data["database"]:
                 if not exists(join(cls.video_path, f"{vid}.mp4")):
                     missing.append(vid)
-            with open(missing_videos_f, "w") as f:
-                json.dump(missing, f)
+            write_json(missing, missing_videos_f)
             log.info(
                 f"Found {len(missing)} missing ActivityNet videos "
                 f"out of {len(caption_data['database'])}"
@@ -866,8 +847,7 @@ class COIN(DatasetBase):
                         found = ext
                         break
                 extensions[video_id] = found
-            with open(extensions_file, "w") as f:
-                json.dump(extensions, f)
+            write_json(extensions, extensions_file)
             n_missing = sum(1 for v in extensions.values() if v is None)
             log.info(
                 f"Cached COIN extensions: {n_missing} missing out of {len(extensions)}"
@@ -1091,7 +1071,8 @@ class EpicKitchens(DatasetBase):
                 missing_flags.append(not exists(clip_path))
             df["missing"] = missing_flags
             n_missing = sum(missing_flags)
-            df.to_csv(train_with_missing_csv, index=True)
+            with output_file(train_with_missing_csv) as temporary:
+                df.to_csv(temporary, index=True)
             log.info(
                 f"Wrote {train_with_missing_csv}: "
                 f"{n_missing} missing out of {len(df)} clips"
@@ -1291,37 +1272,29 @@ class MomentsInTime(DatasetBase):
                 lambda path: not exists(join(original_video_dir, path))
             )
 
-            df.to_csv(renamed_csv, index=False)
+            # Create the links with sequential names. Those that an earlier run has made are kept
+            renamed_video_dir = join(cls.video_dir, f"{split}-videos-renamed")
+            log.info(f"Creating renamed video directory structure at {renamed_video_dir}...")
+            created_count = 0
+            for row in df.itertuples(index=False):
+                original_path = join(original_video_dir, row.video_path)
+                renamed_path = join(renamed_video_dir, row.transformed_video_path)
+                check_output_path(os.path.dirname(renamed_path), renamed_video_dir)
+                os.makedirs(os.path.dirname(renamed_path), exist_ok=True)
+                if exists(original_path) and not os.path.lexists(renamed_path):
+                    os.symlink(original_path, renamed_path)
+                    created_count += 1
+            log.info(f"Created {created_count} video symlinks in {renamed_video_dir}")
+
+            # Last, because a split with this file counts as done
+            with output_file(renamed_csv) as temporary:
+                df.to_csv(temporary, index=False)
 
             n_missing = df['missing'].sum()
             log.info(
                 f"Wrote {renamed_csv}: "
                 f"{n_missing} missing out of {len(df)} videos"
             )
-
-            # Create renamed video directory structure if it doesn't exist
-            renamed_video_dir = join(cls.video_dir, f"{split}-videos-renamed")
-            if not exists(renamed_video_dir):
-                log.info(f"Creating renamed video directory structure at {renamed_video_dir}...")
-                original_video_dir = join(cls.video_dir, f"{split}-videos")
-
-                # Create symlinks for all videos with sequential names
-                created_count = 0
-                for idx, row in enumerate(df.itertuples(index=False)):
-                    label = row.label
-                    original_path = join(original_video_dir, row.video_path)
-                    renamed_path = join(renamed_video_dir, row.transformed_video_path)
-
-                    # Create label subdirectory if it doesn't exist
-                    label_dir = join(renamed_video_dir, label)
-                    os.makedirs(label_dir, exist_ok=True)
-
-                    # Create symlink if original video exists and symlink doesn't exist yet
-                    if exists(original_path) and not exists(renamed_path):
-                        os.symlink(original_path, renamed_path)
-                        created_count += 1
-
-                log.info(f"Created {created_count} video symlinks in {renamed_video_dir}")
 
     def __init__(
         self,
@@ -1459,7 +1432,7 @@ class Kinetics710(DatasetBase):
         ]
 
         for file_path in required_files:
-            if not exists(resource_path(file_path)):
+            if not file_exists(file_path):
                 raise FileNotFoundError(
                     f"Required file not found: {file_path}. "
                     f"Please follow the instructions on https://github.com/cvdfoundation/kinetics-dataset "
@@ -1494,8 +1467,7 @@ class Kinetics710(DatasetBase):
                                 existing_videos.append(relative_path)
 
             # Write to JSON file
-            with open(existing_videos_file, 'w') as f:
-                json.dump(existing_videos, f, indent=2)
+            write_json(existing_videos, existing_videos_file, indent=2)
 
             log.info(f"Generated {existing_videos_file} with {len(existing_videos)} videos")
 
@@ -1701,7 +1673,7 @@ class Youcook2(DatasetBase):
             )
 
         annotations_file = join(cls.home, "youcookii_annotations_trainval.json")
-        if not exists(resource_path(annotations_file)):
+        if not file_exists(annotations_file):
             raise FileNotFoundError(
                 f"Annotations file not found: {annotations_file}\n"
                 "Please download youcookii_annotations_trainval.json"
@@ -1723,8 +1695,7 @@ class Youcook2(DatasetBase):
                         found = ext
                         break
                 extensions[video_id] = found
-            with open(extensions_file, "w") as f:
-                json.dump(extensions, f)
+            write_json(extensions, extensions_file)
             n_missing = sum(1 for v in extensions.values() if v is None)
             log.info(
                 f"Cached Youcook2 extensions: {n_missing} missing out of {len(extensions)}"
@@ -2118,7 +2089,7 @@ class Ego4dCachedClips(DatasetBase):
 
         missing_files = []
         for file_path in required_files:
-            if not exists(resource_path(file_path)):
+            if not file_exists(file_path):
                 missing_files.append(file_path)
 
         if missing_files:
@@ -2358,8 +2329,7 @@ class CharadesSTA(DatasetBase):
             for f in os.listdir(videos_dir):
                 if f.endswith(".mp4"):
                     existing.append(f.replace(".mp4", ""))
-            with open(existing_videos_file, "w") as f:
-                json.dump(existing, f)
+            write_json(existing, existing_videos_file)
             log.info(f"Generated {existing_videos_file} with {len(existing)} videos")
 
     def __init__(
@@ -2522,15 +2492,11 @@ class CLEVRER(DatasetBase):
         for split in ["train", "validation", "test"]:
             json_path = join(cls.HOME, f"{split}.json")
             maybe_download_file(cls.QUESTIONS_URL.format(split=split), json_path)
-        # Videos: skip if batch folders already exist (e.g. video_00000-01000)
-        if any(
-            d.startswith("video_") and "-" in d
-            for d in os.listdir(cls.HOME)
-            if os.path.isdir(join(cls.HOME, d))
-        ):
-            return
-        for split in ["train", "validation", "test"]:
-            maybe_download_and_unzip(cls.HOME, cls.VIDEOS_URL.format(split=split))
+        # The first folder of each archive
+        for split, folder in [
+            ("train", "video_00000-01000"), ("validation", "video_10000-11000"), ("test", "video_15000-16000")
+        ]:
+            maybe_download_and_unzip(cls.HOME, cls.VIDEOS_URL.format(split=split), expected_dir=folder)
 
     def __init__(self, split, max_per_video: Optional[int] = None):
         self.max_per_video = max_per_video
@@ -2620,19 +2586,18 @@ class FunQA(DatasetBase):
         for split in ["train", "val", "test"]:
             video_dir = join(cls.HOME, split)
             zip_name = f"{split}.zip"
-            if not exists(video_dir) or not os.listdir(video_dir):
-                zip_path = join(cls.RAW_DIR, zip_name)
-                if not exists(zip_path):
-                    hf_hub_download(
-                        repo_id=cls.HF_REPO,
-                        repo_type="dataset",
-                        filename=f"raw/{zip_name}",
-                        local_dir=cls.HOME,
-                        token=os.environ.get("HF_TOKEN"),
-                    )
-                log.info(f"Extracting {zip_path} to {cls.HOME}...")
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    zf.extractall(cls.HOME)
+            zip_path = join(cls.RAW_DIR, zip_name)
+            if not exists(zip_path):
+                if exists(video_dir) and os.listdir(video_dir):
+                    continue  # put there by hand
+                hf_hub_download(
+                    repo_id=cls.HF_REPO,
+                    repo_type="dataset",
+                    filename=f"raw/{zip_name}",
+                    local_dir=cls.HOME,
+                    token=os.environ.get("HF_TOKEN"),
+                )
+            extract_once(zip_path, cls.HOME)
 
     def __init__(self, split, max_per_video: Optional[int] = None):
         self.max_per_video = max_per_video
@@ -2779,8 +2744,7 @@ class How2QA(DatasetBase):
                 f"Expected clip filename format: {{vid}}_{{start}}_{{end}}.{{ext}} "
                 f"(e.g. abc123_10.5_20.3.mp4)"
             )
-        with open(self.EXTENSIONS_PATH, "w", encoding="utf-8") as f:
-            json.dump(extensions, f)
+        write_json(extensions, self.EXTENSIONS_PATH)
         log.info(f"Wrote {self.EXTENSIONS_PATH} with {len(extensions)} video IDs")
 
     def __init__(self, split, flatten=False):
@@ -2811,7 +2775,8 @@ class How2QA(DatasetBase):
         errors = defaultdict(int)
         clip_to_question = defaultdict(list)
         for row in data.itertuples(index=False):
-            start, end = eval(row[1].replace(':', ','))
+            # For example "[7.2:18.0]". A whole number stays one, because the clip names hold it as it is
+            start, end = ast.literal_eval(row[1].replace(':', ','))
             if start >= end:
                 errors["invalid_clip"] += 1
                 continue
@@ -3127,8 +3092,7 @@ class STAR(DatasetBase):
                  ["video_id", "start", "end", "question", "answer", "choices"] if k in x}
                 for x in data
             ]
-            with open(compressed_path, 'w') as f:
-                json.dump(data, f)
+            write_json(data, compressed_path)
 
     def __init__(
         self,
@@ -3299,8 +3263,7 @@ class SportsQA(DatasetBase):
             all_files = [os.path.relpath(el, self.HOME) for el in video_files]
             if get_global_rank() == 0:
                 log.info(f"Saving filelist to {all_files_f}")
-                with open(all_files_f, 'w') as f:
-                    json.dump(all_files, f)
+                write_json(all_files, all_files_f)
         all_files = set(all_files)
 
         data_list = []
@@ -4030,6 +3993,7 @@ class TVQA(DatasetBase):
             clip_key = f"{Path(frames_dir).parent.name}/{Path(frames_dir).name}:{row.ts}"
 
             if generate_clips:
+                check_output_path(frames_dir, self.FRAMES_DIR)
                 try:
                     fps = 3
                     start_frame = int(start * fps) + 1
@@ -4131,7 +4095,7 @@ class TVQA(DatasetBase):
 
         if generate_clips and get_global_rank() == 0:
             log.info("Caching missing clips data")
-            with open(missing_clip_f, 'w') as f:
+            with output_file(missing_clip_f) as temporary, open(temporary, 'w') as f:
                 f.write("\n".join(missing_clips))
 
         return data_list

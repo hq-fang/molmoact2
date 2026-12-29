@@ -4,6 +4,9 @@ import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import argparse
 
+from olmo.data.utils import check_output_path, output_file
+
+
 def parse_timestamp(timestamp_str):
     """Parse timestamp string like '00:00:01.089' to seconds."""
     parts = timestamp_str.split(':')
@@ -29,41 +32,28 @@ def extract_clip(row, videos_root, clips_root):
         return None
 
     out_dir = os.path.join(clips_root, participant, 'videos')
-    os.makedirs(out_dir, exist_ok=True)
     # video_id already includes participant_id (e.g., "P02_104")
     out_clip = os.path.join(out_dir, f'{video_id}_{start_str}_{end_str}.mp4')
-
+    check_output_path(out_clip, clips_root)
     if os.path.exists(out_clip):
         return None
 
-    cmd_copy = [
-        'ffmpeg', '-y',
-        '-hide_banner', '-loglevel', 'error',
-        '-ss', str(start),
-        '-to', str(end),
-        '-i', input_video,
-        '-c', 'copy',
-        '-avoid_negative_ts', 'make_zero',
-        out_clip
-    ]
-    try:
-        subprocess.run(cmd_copy, check=True)
-    except subprocess.CalledProcessError:
-        print(f'Stream copy failed for {out_clip}, retrying with re-encode...')
-        cmd_reencode = [
-            'ffmpeg', '-y',
-            '-hide_banner', '-loglevel', 'error',
-            '-ss', str(start),
-            '-to', str(end),
-            '-i', input_video,
-            '-c:v', 'libx264', '-c:a', 'aac',
-            '-avoid_negative_ts', 'make_zero',
-            out_clip
-        ]
+    for name, codec in (('Stream copy', ['-c', 'copy']), ('Re-encode', ['-c:v', 'libx264', '-c:a', 'aac'])):
         try:
-            subprocess.run(cmd_reencode, check=True)
+            with output_file(out_clip) as temporary:
+                subprocess.run([
+                    'ffmpeg', '-y',
+                    '-hide_banner', '-loglevel', 'error',
+                    '-ss', str(start),
+                    '-to', str(end),
+                    '-i', input_video,
+                    *codec,
+                    '-avoid_negative_ts', 'make_zero',
+                    temporary
+                ], check=True)
+            return None
         except subprocess.CalledProcessError:
-            print(f'Both stream copy and re-encode failed for {out_clip}')
+            print(f'{name} failed for {out_clip}')
 
 def main():
     parser = argparse.ArgumentParser(description='Epic Kitchens clip extraction')

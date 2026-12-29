@@ -23,6 +23,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from os.path import exists, join
 
+from olmo.data.utils import check_output_path, output_file
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -63,78 +65,26 @@ def extract_clip(
     if exists(output_path):
         return True, "already exists"
 
-    # Ensure output directory exists
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-
-    tmp_path = output_path + ".tmp.mp4"
-
-    if re_encode:
-        # Re-encode: slower but guarantees frame-accurate cuts and consistent codec
-        cmd = [
-            "ffmpeg", "-y",
-            "-ss", str(start),
-            "-to", str(end),
-            "-i", source_path,
-            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-            "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart",
-            "-loglevel", "error",
-            tmp_path,
-        ]
-    else:
-        # Stream copy: very fast, no quality loss, but cuts may not be frame-exact
-        cmd = [
-            "ffmpeg", "-y",
-            "-ss", str(start),
-            "-to", str(end),
-            "-i", source_path,
-            "-c", "copy",
-            "-avoid_negative_ts", "make_zero",
-            "-loglevel", "error",
-            tmp_path,
-        ]
-
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-        if result.returncode != 0:
-            if exists(tmp_path):
-                os.remove(tmp_path)
-
-            # If stream copy failed, retry with re-encode (handles broken timestamps)
-            if not re_encode:
-                re_encode_cmd = [
-                    "ffmpeg", "-y",
-                    "-ss", str(start),
-                    "-to", str(end),
-                    "-i", source_path,
-                    "-c:v", "libx264", "-preset", "fast", "-crf", "23",
-                    "-c:a", "aac", "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    "-loglevel", "error",
-                    tmp_path,
-                ]
-                retry = subprocess.run(re_encode_cmd, capture_output=True, text=True, timeout=300)
-                if retry.returncode == 0:
-                    os.rename(tmp_path, output_path)
-                    return True, "ok (re-encoded)"
-                if exists(tmp_path):
-                    os.remove(tmp_path)
-                return False, f"ffmpeg error (re-encode also failed): {retry.stderr.strip()[:200]}"
-
-            return False, f"ffmpeg error (rc={result.returncode}): {result.stderr.strip()[:200]}"
-
-        # Atomic rename
-        os.rename(tmp_path, output_path)
-        return True, "ok"
-
-    except subprocess.TimeoutExpired:
-        if exists(tmp_path):
-            os.remove(tmp_path)
-        return False, "ffmpeg timed out (>300s)"
-    except Exception as e:
-        if exists(tmp_path):
-            os.remove(tmp_path)
-        return False, str(e)
+    stream_copy = ["-c", "copy", "-avoid_negative_ts", "make_zero"]
+    encode = [
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
+    # Stream copy is very fast, but cuts may not be frame-exact, and it fails on broken timestamps
+    error = ""
+    for codec in [encode] if re_encode else [stream_copy, encode]:
+        try:
+            with output_file(output_path) as temporary:
+                cmd = [
+                    "ffmpeg", "-y", "-ss", str(start), "-to", str(end), "-i", source_path, *codec,
+                    "-loglevel", "error", temporary]
+                subprocess.run(cmd, capture_output=True, text=True, timeout=300, check=True)
+            return True, "ok (re-encoded)" if codec is encode and not re_encode else "ok"
+        except subprocess.CalledProcessError as e:
+            error = f"ffmpeg error (rc={e.returncode}): {e.stderr.strip()[:200]}"
+        except subprocess.TimeoutExpired:
+            return False, "ffmpeg timed out (>300s)"
+        except Exception as e:
+            return False, str(e)
+    return False, error
 
 
 def _worker(args):
@@ -216,6 +166,7 @@ def main():
             total_annotations += 1
             clip_name = f"{video_id}_{start}_{end}.mp4"
             output_path = join(segments_dir, clip_name)
+            check_output_path(output_path, segments_dir)
 
             tasks.append((source_path, output_path, start, end, args.re_encode, video_id))
 

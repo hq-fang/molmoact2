@@ -1,3 +1,5 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a.
+# These are the classes that the training mixtures use, with fixes.
 import logging
 from os.path import join
 

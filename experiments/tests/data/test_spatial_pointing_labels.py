@@ -3,6 +3,7 @@ import json
 import numpy as np
 import pytest
 
+from olmo.data import spatial_datasets
 from olmo.data.spatial_datasets import RefSpatialPoint, RoboPoint
 from olmo.models.molmo.data_formatter import DataFormatter
 
@@ -18,7 +19,7 @@ def _row(question, answer, **kwargs):
 
 
 def _example(cls, row, tmp_path, monkeypatch, **kwargs):
-    monkeypatch.setenv("SPATIAL_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(spatial_datasets, "SPATIAL_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(cls, "PATH", str(tmp_path))
     if cls is RoboPoint:
         path = tmp_path / "robopoint_1432k.json"

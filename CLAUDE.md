@@ -68,6 +68,5 @@ The MolmoAct2 checkpoints were not released with `bfloat16` or local-snapshot lo
 ## Conventions for changes
 
 - Each `examples/<embodiment>/host_server_*.py` is the source of truth for its embodiment's `/act` schema, `NORM_TAG`, and state/camera count. New deployments (SO-100/101, LIBERO) should clone the same template into a new sibling directory and override those constants — don't try to multiplex embodiments behind one server.
-- `predict_action`'s mode kwarg differs across checkpoints: the DROID revision uses `action_mode="continuous"` (defaulted), the YAM revision uses `inference_action_mode="continuous"` (required, no default). Each server must use its checkpoint's name — copying the call site verbatim between embodiments will TypeError at warmup.
+- Pass `inference_action_mode="continuous"` to `predict_action`; it has no default. The released base, DROID, YAM, SO-100/101 and LIBERO checkpoints share the same modeling code.
 - Don't edit the cached `modeling_molmoact2.py`: the released code runs in bf16 as is (it picks the trajectory dtype from the action expert and casts pixels in the vision backbone).
-- `logs/inference_script.py` is the DROID Polymetis client bridge (untracked in this branch). It depends on `pyzed.sl`, `cv2`, `requests`, `json_numpy`, and optionally `pandas` for Excel logging — don't introduce server-only deps into it, and don't assume future contributors will have the file.

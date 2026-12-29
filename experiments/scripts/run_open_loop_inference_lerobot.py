@@ -56,6 +56,8 @@ from lerobot.processor.normalize_processor import (  # noqa: E402
     NormalizerProcessorStep,
 )
 from lerobot.utils.constants import ACTION  # noqa: E402
+# Imported for its patch of LeRobot's version lookup: datasets without a version tag load from main.
+import olmo.data.lerobot_wrapper  # noqa: F401,E402
 from olmo.extra_tokens import style_uses_depth_output  # noqa: E402
 
 log = logging.getLogger(__name__)

@@ -459,21 +459,25 @@ class MolmoAct2(Molmo2):
                 raise RuntimeError("Layer KV states are required for action training.")
             selected_layer_states = None
             selected_layer_kv_states = self._select_layer_kv_states(layer_kv_states)
+            gate_example_ids = self._depth_gate_example_ids(subsegment_ids)
             depth_gate, depth_mask = self._depth_gate_from_condition(
                 input_ids=input_ids,
                 encoder_attention_mask=encoder_attention_mask,
                 layer_states=selected_layer_states,
                 layer_kv_states=selected_layer_kv_states,
+                example_ids=gate_example_ids,
             )
             selected_layer_states = self._apply_depth_gate_to_layer_states(
                 selected_layer_states,
                 depth_mask,
                 depth_gate,
+                gate_example_ids,
             )
             selected_layer_kv_states = self._apply_depth_gate_to_layer_kv_states(
                 selected_layer_kv_states,
                 depth_mask,
                 depth_gate,
+                gate_example_ids,
             )
             flow_loss, velocity = self._compute_flow_matching_loss(
                 actions=actions,
@@ -493,7 +497,10 @@ class MolmoAct2(Molmo2):
             internal["action_flow_loss"] = flow_loss
             internal["action_velocity"] = velocity
             if depth_gate is not None:
-                metrics["action_expert_depth_gate"] = self._mean_depth_gate(depth_gate).detach()
+                metrics["action_expert_depth_gate"] = self._mean_depth_gate(
+                    depth_gate,
+                    self._depth_gate_example_members(gate_example_ids),
+                ).detach()
                 internal["action_expert_depth_gate"] = depth_gate
 
         return base_output._replace(metrics=metrics, internal=internal)
@@ -740,7 +747,9 @@ class MolmoAct2(Molmo2):
         source: torch.Tensor,
         depth_mask: torch.Tensor,
         encoder_attention_mask: Optional[torch.Tensor],
+        example_members: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
+        """Return one gate per example with shape (batch, examples per row)."""
         if source.ndim == 4:
             source = source.reshape(source.shape[0], source.shape[1], -1)
         if source.ndim != 3:
@@ -757,15 +766,31 @@ class MolmoAct2(Molmo2):
         else:
             valid_mask = torch.ones(depth_mask.shape, device=source.device, dtype=torch.bool)
         depth_mask = depth_mask.to(device=source.device, dtype=torch.bool)
-        pool_mask = valid_mask & ~depth_mask
-        # If a packed/corner-case row contains only depth tokens, fall back to all valid tokens.
-        has_pool = pool_mask.any(dim=-1, keepdim=True)
-        pool_mask = torch.where(has_pool, pool_mask, valid_mask)
-        weights = pool_mask.to(dtype=source.dtype).unsqueeze(-1)
-        denom = weights.sum(dim=1).clamp_min(1.0)
-        pooled = (source * weights).sum(dim=1) / denom
-        gate_logits = gate_head(pooled.to(dtype=gate_head.weight.dtype))
+        members = valid_mask.unsqueeze(-1)
+        if example_members is not None:
+            members = members & example_members.to(device=source.device)
+        pool_mask = members & ~depth_mask.unsqueeze(-1)
+        # If a corner-case example contains only depth tokens, fall back to all of its valid tokens.
+        has_pool = pool_mask.any(dim=1, keepdim=True)
+        weights = torch.where(has_pool, pool_mask, members).to(dtype=source.dtype)
+        denom = weights.sum(dim=1).clamp_min(1.0).unsqueeze(-1)
+        pooled = torch.einsum("bse,bsd->bed", weights, source) / denom
+        gate_logits = gate_head(pooled.to(dtype=gate_head.weight.dtype)).squeeze(-1)
         return torch.sigmoid(gate_logits).to(dtype=source.dtype)
+
+    @staticmethod
+    def _depth_gate_example_ids(subsegment_ids: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """Index of the packed example each token belongs to; padding counts as the first example."""
+        if subsegment_ids is None:
+            return None
+        return (subsegment_ids.long() // EXAMPLE_SUBSEGMENT_INCREMENT).clamp_min(0)
+
+    @staticmethod
+    def _depth_gate_example_members(example_ids: Optional[torch.Tensor]) -> Optional[torch.Tensor]:
+        """Boolean (batch, sequence, examples per row) map from tokens to their packed example."""
+        if example_ids is None:
+            return None
+        return F.one_hot(example_ids, int(example_ids.max().item()) + 1).to(dtype=torch.bool)
 
     def _depth_gate_from_condition(
         self,
@@ -774,6 +799,7 @@ class MolmoAct2(Molmo2):
         encoder_attention_mask: Optional[torch.Tensor],
         layer_states: Optional[Sequence[torch.Tensor]],
         layer_kv_states: Optional[Sequence[Tuple[torch.Tensor, torch.Tensor]]],
+        example_ids: Optional[torch.Tensor] = None,
     ) -> Tuple[Optional[torch.Tensor], Optional[torch.Tensor]]:
         gate_head = self.action_expert_depth_gate
         if gate_head is None:
@@ -781,6 +807,7 @@ class MolmoAct2(Molmo2):
         depth_mask = self._get_depth_token_mask(input_ids, encoder_attention_mask)
         if depth_mask is None:
             return None, depth_mask
+        example_members = self._depth_gate_example_members(example_ids)
         if layer_states is not None:
             sources = list(layer_states)
         elif layer_kv_states is not None:
@@ -799,6 +826,7 @@ class MolmoAct2(Molmo2):
                     source=source,
                     depth_mask=depth_mask,
                     encoder_attention_mask=encoder_attention_mask,
+                    example_members=example_members,
                 )
                 for gate, source in zip(gate_head, sources)
             ]
@@ -812,6 +840,7 @@ class MolmoAct2(Molmo2):
             source=sources[-1],
             depth_mask=depth_mask,
             encoder_attention_mask=encoder_attention_mask,
+            example_members=example_members,
         )
         return gate, depth_mask
 
@@ -829,32 +858,50 @@ class MolmoAct2(Molmo2):
         return gate[layer_idx]
 
     @staticmethod
-    def _mean_depth_gate(gate: torch.Tensor | Sequence[torch.Tensor]) -> torch.Tensor:
-        if isinstance(gate, torch.Tensor):
-            return gate.mean()
-        if not gate:
+    def _mean_depth_gate(
+        gate: torch.Tensor | Sequence[torch.Tensor],
+        example_members: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        gates = [gate] if isinstance(gate, torch.Tensor) else list(gate)
+        if not gates:
             raise ValueError("Cannot compute mean for an empty depth gate sequence.")
-        return torch.stack([layer_gate.mean() for layer_gate in gate]).mean()
+        mean_gate = torch.stack(gates).mean(dim=0)
+        if example_members is None:
+            return mean_gate.mean()
+        # Rows with fewer packed examples than the longest row have unused gate slots.
+        is_example = example_members.any(dim=1).to(device=mean_gate.device, dtype=mean_gate.dtype)
+        return (mean_gate * is_example).sum() / is_example.sum()
+
+    @staticmethod
+    def _depth_gate_scale(
+        gate: torch.Tensor,
+        depth_mask: torch.Tensor,
+        example_ids: Optional[torch.Tensor],
+        like: torch.Tensor,
+    ) -> torch.Tensor:
+        """Per-token factor: the gate of the token's example at depth tokens, 1 elsewhere."""
+        mask = depth_mask.to(device=like.device, dtype=torch.bool)
+        gate = gate.to(device=like.device, dtype=like.dtype)
+        if example_ids is None:
+            token_gate = gate.expand(mask.shape)
+        else:
+            token_gate = gate.gather(1, example_ids.to(device=like.device))
+        scale = torch.where(mask, token_gate, torch.ones_like(token_gate))
+        return scale.view(*mask.shape, *([1] * (like.ndim - 2)))
 
     def _apply_depth_gate_to_layer_states(
         self,
         layer_states: Optional[Sequence[torch.Tensor]],
         depth_mask: Optional[torch.Tensor],
         gate: Optional[torch.Tensor | Sequence[torch.Tensor]],
+        example_ids: Optional[torch.Tensor] = None,
     ) -> Optional[Sequence[torch.Tensor]]:
         if layer_states is None or depth_mask is None or gate is None:
             return layer_states
         gated_states = []
         for layer_idx, hidden in enumerate(layer_states):
             layer_gate = self._depth_gate_for_layer(gate, layer_idx, num_layers=len(layer_states))
-            mask = depth_mask.to(device=hidden.device, dtype=torch.bool)
-            scale = torch.ones((*mask.shape, 1), device=hidden.device, dtype=hidden.dtype)
-            scale = torch.where(
-                mask.unsqueeze(-1),
-                layer_gate.to(device=hidden.device, dtype=hidden.dtype).view(-1, 1, 1),
-                scale,
-            )
-            gated_states.append(hidden * scale)
+            gated_states.append(hidden * self._depth_gate_scale(layer_gate, depth_mask, example_ids, hidden))
         return gated_states
 
     def _apply_depth_gate_to_layer_kv_states(
@@ -862,20 +909,14 @@ class MolmoAct2(Molmo2):
         layer_kv_states: Optional[Sequence[Tuple[torch.Tensor, torch.Tensor]]],
         depth_mask: Optional[torch.Tensor],
         gate: Optional[torch.Tensor | Sequence[torch.Tensor]],
+        example_ids: Optional[torch.Tensor] = None,
     ) -> Optional[Sequence[Tuple[torch.Tensor, torch.Tensor]]]:
         if layer_kv_states is None or depth_mask is None or gate is None:
             return layer_kv_states
         gated_kv = []
         for layer_idx, (key, value) in enumerate(layer_kv_states):
             layer_gate = self._depth_gate_for_layer(gate, layer_idx, num_layers=len(layer_kv_states))
-            mask = depth_mask.to(device=key.device, dtype=torch.bool)
-            view_shape = [mask.shape[0], mask.shape[1]] + [1] * (key.ndim - 2)
-            scale = torch.ones(view_shape, device=key.device, dtype=key.dtype)
-            gate_view = layer_gate.to(device=key.device, dtype=key.dtype).view(
-                layer_gate.shape[0],
-                *([1] * (key.ndim - 1)),
-            )
-            scale = torch.where(mask.view(view_shape), gate_view, scale)
+            scale = self._depth_gate_scale(layer_gate, depth_mask, example_ids, key)
             gated_kv.append((key * scale, value * scale))
         return gated_kv
 

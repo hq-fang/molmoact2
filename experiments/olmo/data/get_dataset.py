@@ -54,6 +54,11 @@ from olmo.data.video_point_tracking_datasets import (
 )
 
 from olmo.data.dataset import Dataset, DATA_HOME, VIDEO_DATA_HOME
+from olmo.data import academic_video_track_datasets as academic_track
+from olmo.data import molmo2_video_track_datasets as molmo2_track
+from olmo.data.molmo2_datasets import (
+    Molmo2HumanQA, Molmo2SynCaptionsQA, Molmo2SynCaptionsSubtitleQA, Molmo2VideoPoint
+)
 from olmo.data.pixmo_datasets import (
     PixMoDocs, PixMoCount, PixMoPoints, PixMoCapQa, PixMoCap, PixMoPointExplanations,
     PixMoAskModelAnything, PixMoPointsEval, DenseCaptionEval, PixMoClocks,
@@ -68,7 +73,59 @@ from olmo.data.spatial_datasets import (
 from olmo.registry import registry
 
 
+# The public video datasets of Molmo2. Their annotations are on Hugging Face and `download` fetches them.
+# The tracking classes share names with the ones of `video_object_tracking_datasets`, which read
+# prepared local files, so they are reached through this table.
+MOLMO2_VIDEO_DATASETS = {
+    f"{name}_{task}": (cls, dict(task=task))
+    for name, cls, tasks in [
+        # several objects, found by an expression
+        ("mevis", academic_track.Mevis, ("track", "ground", "single_point_track")),
+        ("ref_yt_vos", academic_track.RefYoutubeVOS, ("track",)),
+        ("ref_davis17", academic_track.RefDavis17, ("track",)),
+        ("burst", academic_track.Burst, ("track", "ground", "single_point_track")),
+        ("lv_vis", academic_track.LVVIS, ("track", "ground", "single_point_track")),
+        ("yt_vis", academic_track.YTVIS, ("track",)),
+        ("vicas", academic_track.ViCaS, ("track", "ground", "single_point_track")),
+        ("revos", academic_track.ReVOS, ("track", "ground", "single_point_track")),
+        ("moca", academic_track.MoCA, ("track", "ground")),
+        # one object, given by a point
+        ("lvosv1", academic_track.LVOSv1, ("single_point_track",)),
+        ("lvosv2", academic_track.LVOSv2, ("single_point_track",)),
+        ("lasot", academic_track.LaSOT, ("single_point_track",)),
+        ("uwcot", academic_track.UWCOT, ("single_point_track",)),
+        ("webuot", academic_track.WebUOT, ("single_point_track",)),
+        ("latot", academic_track.LaTOT, ("single_point_track",)),
+        ("tnl2k", academic_track.TNL2K, ("single_point_track",)),
+        ("tnllt", academic_track.TNLLT, ("single_point_track",)),
+        ("webuav", academic_track.WebUAV, ("single_point_track",)),
+        ("got10k", academic_track.GOT10k, ("single_point_track",)),
+        ("vasttrack", academic_track.VastTrack, ("single_point_track",)),
+        ("trackingnet", academic_track.TrackingNet, ("single_point_track",)),
+    ]
+    for task in tasks
+}
+MOLMO2_VIDEO_DATASETS.update({
+    "molmo2_video_track": (molmo2_track.Molmo2VideoTrackInstruction, dict(task="track")),
+    "molmo2_video_track_ground": (molmo2_track.Molmo2VideoTrackInstruction, dict(task="ground")),
+    "molmo2_video_single_point_track": (
+        molmo2_track.Molmo2VideoTrackInstruction, dict(task="single_point_track")),
+    "molmo_point_track_any": (molmo2_track.MolmoPointTrackAny, dict(task="track")),
+    "molmo_point_track_syn": (molmo2_track.MolmoPointTrackSyn, dict(task="track")),
+    "molmo2_human_qa": (Molmo2HumanQA, {}),
+    "molmo2_syn_captions_qa": (Molmo2SynCaptionsQA, {}),
+    "molmo2_syn_captions_subtitle_qa": (Molmo2SynCaptionsSubtitleQA, {}),
+    "vixmo_points_oversample": (Molmo2VideoPoint, dict(
+        max_points=60, max_seconds=63, mode=["point_count", "point"],
+        multi_message_short_clips=True, oversample=True, p_multi_turn=0.2)),
+})
+
+
 def get_dataset_by_name(dataset_name, split) -> Dataset:
+    if dataset_name in MOLMO2_VIDEO_DATASETS:
+        cls, kwargs = MOLMO2_VIDEO_DATASETS[dataset_name]
+        return cls(split=split, **kwargs)
+
     vid_home = os.environ["MOLMO_DATA_DIR"]
 
     # Video Object Tracking Datasets
@@ -1433,12 +1490,13 @@ _MISSING_INIT = object()
 
 
 def get_all_dataset_classes():
-    """Return dataset classes imported into this module."""
-    return [
+    """Return the dataset classes that `get_dataset_by_name` can construct."""
+    classes = [
         value
         for value in globals().values()
         if inspect.isclass(value) and issubclass(value, Dataset)
     ]
+    return list(dict.fromkeys(classes + [cls for cls, _ in MOLMO2_VIDEO_DATASETS.values()]))
 
 
 def get_dataset_class_by_name(dataset_name: str):

@@ -80,6 +80,15 @@ manual download because of their upstream licenses. Those datasets are not repla
 the public PixMo download path; follow the error from the corresponding class in
 `olmo/data/video_datasets.py` or `olmo/data/video_object_tracking_datasets.py`.
 
+### Prompts of RoboPoint and RefSpatial
+
+The pointing examples of both datasets use the original question as the prompt and the original points as
+the answer. RoboPoint questions lose their last sentence, which asks for another answer format. RefSpatial
+questions of the form "is point 1 closer or farther than point 2" are answered by a word, so they become
+"which point is farther, 1 or 2" with the word of the original answer. RoboPoint detection examples name the
+object of the original question. Earlier versions of `olmo/data/spatial_datasets.py` replaced the question by a
+label that was guessed from keywords, for example "above region" for most RoboPoint examples.
+
 ## Checkpoints
 
 `launch_scripts/train_lerobot.py` accepts local checkpoint paths, URLs, and Hugging Face model IDs.

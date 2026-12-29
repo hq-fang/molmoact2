@@ -21,6 +21,9 @@ import time
 from abc import ABC
 from typing import Any, Dict, List, Optional
 
+# huggingface_hub reads this once, at import.
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
+
 import hf_transfer  # noqa: F401
 import json_numpy
 import numpy as np
@@ -31,8 +34,6 @@ from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from gello_min.logging_utils import get_molmoact_logger
-
-os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "1")
 
 
 class PolicyBase(ABC):

@@ -18,6 +18,7 @@ def _row(question, answer, **kwargs):
 
 
 def _example(cls, row, tmp_path, monkeypatch, **kwargs):
+    monkeypatch.setenv("SPATIAL_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(cls, "PATH", str(tmp_path))
     if cls is RoboPoint:
         path = tmp_path / "robopoint_1432k.json"
@@ -49,12 +50,34 @@ def test_robopoint_prompt_is_the_original_question(tmp_path, monkeypatch):
 
 def test_robopoint_detection_names_the_object(tmp_path, monkeypatch):
     question = "<image>\nFind all instances of ski pole. Format the result as a list of tuples, i.e. [(x1, y1, w1, h1)]."
-    row = _row(question, "[(0.1, 0.2, 0.3, 0.4)]", id="a", image="a.png")
+    # Centre, width and height; the second box ends a rounding error outside of the image
+    row = _row(question, "[(0.5, 0.6, 0.2, 0.4), (0.95, 0.5, 0.11, 0.2)]", id="a", image="a.png")
 
     example = _example(RoboPoint, row, tmp_path, monkeypatch, task_type="detection")
 
     assert example["label"] == "ski pole"
-    np.testing.assert_allclose(example["boxes"], [[10, 20, 40, 60]], rtol=1e-5)
+    np.testing.assert_allclose(example["boxes"], [[40, 40, 60, 80], [89.5, 40, 100, 60]], rtol=1e-5)
+
+
+def test_robopoint_flat_box_is_a_text_answer(tmp_path, monkeypatch):
+    row = _row("<image>\nGive the box of the red cup.", "[0.1, 0.2, 0.3, 0.4]", id="a", image="a.png")
+
+    example = _example(RoboPoint, row, tmp_path, monkeypatch)
+
+    assert example["question"] == "Give the box of the red cup."
+    assert example["answer"] == "[0.1, 0.2, 0.3, 0.4]"
+    assert example["style"] == "user_qa"
+
+
+def test_robopoint_text_question_without_an_image(tmp_path, monkeypatch):
+    row = _row("What is a customer segment?", "A group of customers.", id="a", model="")
+
+    example = _example(RoboPoint, row, tmp_path, monkeypatch, task_type="qa")
+
+    assert "image" not in example
+    formatter = DataFormatter(prompt_templates="uber_model_v2", message_format="qwen3", system_prompt="demo_or_style_v2")
+    prompt, answer = formatter(example, True, False, np.random.RandomState(0))[0]
+    assert "What is a customer segment?" in prompt and "A group of customers." in answer
 
 
 @pytest.mark.parametrize(("question", "answer", "expected", "label"), [

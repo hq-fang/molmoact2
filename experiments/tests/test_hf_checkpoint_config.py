@@ -1,0 +1,40 @@
+import json
+import logging
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from launch_scripts.lerobot_utils.hf import get_hf_model_config
+from olmo.hf_model import configuration_molmoact2
+from olmo.hf_model.convert_molmoact2_to_hf import _validate_release_config
+from tests.test_hf_model_molmoact2 import _tiny_config
+
+
+def test_training_from_hf_checkpoint_keeps_bidirectional_image_attention(tmp_path):
+    config = _tiny_config()
+    config.text_config.additional_vocab_size = 0
+    config.auto_map = {"AutoConfig": "configuration_molmoact2.MolmoAct2Config"}
+    config.save_pretrained(tmp_path)
+    shutil.copy(configuration_molmoact2.__file__, Path(tmp_path, "configuration_molmoact2.py"))
+    Path(tmp_path, "processor_config.json").write_text(
+        json.dumps({"image_processor": {"crop_mode": "resize"}, "video_processor": {"max_fps": [2]}})
+    )
+
+    assert get_hf_model_config(str(tmp_path)).bi_directional_attn == "image_tokens"
+
+
+@pytest.mark.parametrize(("mode", "warns"), [("image_tokens", False), (None, True), ("within_image", True)])
+def test_export_warns_when_the_image_attention_changes(caplog, mode, warns):
+    config = SimpleNamespace(
+        model_name="molmoact2",
+        state_format="discrete",
+        add_action_expert=True,
+        action_expert=object(),
+        bi_directional_attn=mode,
+    )
+    with caplog.at_level(logging.WARNING):
+        _validate_release_config(config)
+
+    assert ("bi_directional_attn" in caplog.text) == warns

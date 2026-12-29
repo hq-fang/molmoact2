@@ -1006,12 +1006,12 @@ class RefSpatialPoint(DatasetBase):
 
         return data
 
-    def _pointing_question_and_label(self, question: str, answer: str) -> tuple:
+    def _pointing_question_and_label(self, question: str, answer: str, rng) -> tuple:
         """The question whose answer is the point in `answer`, and a short label for that point.
 
         "Which point is farther ...? (A) <point> (B) <point>" is kept as it is. "Is <p1> closer or farther
         ... than <p2>? (A) farther (B) closer" is answered by a word and `answer` always names <p1>, so it
-        becomes "Which point is <word> ... , <p1> or <p2>?".
+        becomes "Which point is <word> ... , <p1> or <p2>?" with the two points in random order.
         """
         question = question.replace("<image>", "").strip()
         question_part, options = parse_mc_options_parentheses(question)
@@ -1019,6 +1019,8 @@ class RefSpatialPoint(DatasetBase):
         choice = "" if answer_idx is None else options[answer_idx]
         if choice in ("closer", "farther"):
             first, second = dict.fromkeys(COORDINATE_PATTERN.findall(question_part))
+            if rng.random() < 0.5:
+                first, second = second, first
             preposition = "to" if choice == "closer" else "from"
             return f"Which point is {choice} {preposition} the camera, {first} or {second}?", f"{choice} point"
         relation = re.search(r"closest|nearest|closer|farthest|farther", question_part.lower())
@@ -1047,7 +1049,7 @@ class RefSpatialPoint(DatasetBase):
         x, y = coord
         points = np.array([[x * 100, y * 100]], dtype=np.float32)
 
-        question, label = self._pointing_question_and_label(question_raw, answer)
+        question, label = self._pointing_question_and_label(question_raw, answer, rng)
 
         # Use single image (first one if multiple)
         image_path = image_paths[0] if image_paths else ""

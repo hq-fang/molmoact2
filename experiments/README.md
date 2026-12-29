@@ -87,7 +87,7 @@ the public PixMo download path; follow the error from the corresponding class in
 The pointing examples of both datasets use the original question as the prompt and the original points as
 the answer. RoboPoint questions lose the instructions at their end, which ask for another answer format. RefSpatial
 questions of the form "is point 1 closer or farther than point 2" are answered by a word, so they become
-"which point is farther, 1 or 2" with the word of the original answer. RoboPoint detection examples name the
+"which point is farther, 1 or 2" with the word of the original answer and the points in random order. RoboPoint detection examples name the
 object of the original question, and their boxes lie around the centre that the annotation gives. Earlier versions of `olmo/data/spatial_datasets.py` replaced the question by a
 label that was guessed from keywords, for example "above region" for most RoboPoint examples, and took the centre of
 a box for its upper left corner.

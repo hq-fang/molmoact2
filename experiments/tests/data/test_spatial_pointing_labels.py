@@ -18,16 +18,16 @@ def _row(question, answer, **kwargs):
     return dict(conversations=[dict(value=question), dict(value=answer)], **kwargs)
 
 
-def _example(cls, row, tmp_path, monkeypatch, **kwargs):
+def _example(cls, row, tmp_path, monkeypatch, rng=None, **kwargs):
     monkeypatch.setattr(spatial_datasets, "SPATIAL_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(cls, "PATH", str(tmp_path))
     if cls is RoboPoint:
         path = tmp_path / "robopoint_1432k.json"
     else:
         path = tmp_path / "2D" / "choice_qa.json"
-        path.parent.mkdir()
+        path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps([row]))
-    return cls("train", **kwargs).get(0, np.random.RandomState(0))
+    return cls("train", **kwargs).get(0, rng or np.random.RandomState(0))
 
 
 def _conversation(example):
@@ -107,3 +107,17 @@ def test_refspatial_prompt_agrees_with_the_answer(question, answer, expected, la
     assert example["label"] == label
     prompt, _ = _conversation(example)
     assert expected in prompt
+
+
+def test_refspatial_answer_has_no_fixed_place_in_the_question(tmp_path, monkeypatch):
+    question = "Is point (0.427, 0.672) closer or farther from the camera than point (0.081, 0.498)? (A) farther (B) closer"
+    row = _row(question, "(A) Point (0.427, 0.672).", id="a", image=["a.png"])
+    rng = np.random.RandomState(0)
+
+    examples = [_example(RefSpatialPoint, row, tmp_path, monkeypatch, rng=rng, subset="2D") for _ in range(20)]
+
+    assert {example["question"] for example in examples} == {
+        "Which point is farther from the camera, (0.427, 0.672) or (0.081, 0.498)?",
+        "Which point is farther from the camera, (0.081, 0.498) or (0.427, 0.672)?",
+    }
+    assert all(example["points"].round(1).tolist() == examples[0]["points"].round(1).tolist() for example in examples)

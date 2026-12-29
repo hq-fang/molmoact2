@@ -39,19 +39,53 @@ def save_local_dataset(dataset: datasets.Dataset, location: str, n_procs, n_val=
     logging.info("Done")
 
 
-def _extraction_marker(location, url):
-    """This file exists while the archive of `url` is extracted, so it stays when the extraction is cut off."""
-    return join(location, f".extracting-{hashlib.sha256(url.encode()).hexdigest()[:16]}")
+def _staging_dir(location, name):
+    """Folder that an archive is unpacked in. It is left behind when the files were not all moved to `location`."""
+    return join(location, f".extracting-{hashlib.sha256(name.encode()).hexdigest()[:16]}")
 
 
 def _is_extracted(location, url, expected_dir):
     expected_dir = join(location, expected_dir) if expected_dir else location
-    return (
-        exists(expected_dir) and not dir_is_empty(expected_dir) and not exists(_extraction_marker(location, url)))
+    return exists(expected_dir) and not dir_is_empty(expected_dir) and not exists(_staging_dir(location, url))
 
 
-def extract_tar(path, location):
-    """Extract a tar archive. A member or link that leads outside of `location`, or a hard link, raises an error."""
+def _move_new_files(source, target):
+    """Move the content of `source` into `target` without replacing anything, and return how many files stay behind."""
+    n_kept = 0
+    for name in os.listdir(source):
+        new, old = join(source, name), join(target, name)
+        if not os.path.lexists(old):
+            os.rename(new, old)
+        elif os.path.isdir(new) and not os.path.islink(new):
+            if os.path.islink(old) or not os.path.isdir(old):
+                raise ValueError(f"The archive has a folder {name!r}, but {old} is a link or a file")
+            n_kept += _move_new_files(new, old)
+        else:
+            n_kept += 1
+    return n_kept
+
+
+def _extract(unpack, path, location, name):
+    """Unpack an archive in a folder of its own, then move the files to `location`.
+
+    Files that are already in `location` are kept: other archives, files placed by hand and caches can be there.
+    `name` identifies the archive when its extraction is repeated after it was cut off.
+    """
+    staging = _staging_dir(location, name or os.path.basename(path))
+    shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(staging)
+    try:
+        unpack(path, staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    n_kept = _move_new_files(staging, location)
+    if n_kept:
+        log.warning(f"{n_kept} files of {path} were already in {location} and have been kept as they are")
+    shutil.rmtree(staging)
+
+
+def _unpack_tar(path, location):
     def members(tar_ref):
         for member in tqdm(tar_ref, desc=f"  {os.path.basename(path)}", unit="file", leave=False):
             # The filter lets a hard link to a symbolic link of the archive through
@@ -61,6 +95,41 @@ def extract_tar(path, location):
 
     with tarfile.open(path, 'r:*') as tar_ref:
         tar_ref.extractall(location, members=members(tar_ref), filter="data")
+
+
+def _unpack_zip(path, location):
+    with zipfile.ZipFile(path) as zip_ref:
+        for member in tqdm(zip_ref.infolist(), desc=f"  {os.path.basename(path)}", unit="file", leave=False):
+            zip_ref.extract(member, location)
+
+
+def extract_tar(path, location, name=None):
+    """Extract a tar archive. A member or link that leads outside of `location`, or a hard link, raises an error.
+
+    Files that exist in `location` are not replaced.
+    """
+    _extract(_unpack_tar, path, location, name)
+
+
+def extract_zip(path, location, name=None):
+    """Extract a zip archive, whose members all end up below `location`. Files that exist there are not replaced."""
+    _extract(_unpack_zip, path, location, name)
+
+
+def extract_once(archive, location):
+    """Extract a downloaded zip or tar archive, unless an earlier call has finished with it."""
+    done = Path(f"{archive}.extracted")
+    if done.exists():
+        return
+    log.info(f"Extracting {archive} to {location}...")
+    (extract_zip if zipfile.is_zipfile(archive) else extract_tar)(archive, location)
+    done.touch()
+
+
+def check_output_path(path, root):
+    """Raise an error when `path`, which holds names from an annotation file, does not lie below `root`."""
+    if not Path(os.path.abspath(path)).is_relative_to(os.path.abspath(root)):
+        raise ValueError(f"The output path {path} leads out of {root}")
 
 
 def maybe_download_and_unzip(location, url, expected_dir=None):
@@ -84,11 +153,7 @@ def download_and_unzip(location, url):
 
         # Extract the zip file
         log.info(f"Extracting to {location}...")
-        marker = Path(_extraction_marker(location, url))
-        marker.touch()
-        with zipfile.ZipFile(download_path, 'r') as zip_ref:
-            zip_ref.extractall(location)
-        marker.unlink(missing_ok=True)
+        extract_zip(download_path, location, name=url)
         log.info("Extraction complete!")
 
     finally:
@@ -125,10 +190,7 @@ def download_and_untar(location, url):
             # Extract the tar file
             overall_pbar.set_description("Extracting...")
             log.info(f"Extracting to {location}...")
-            marker = Path(_extraction_marker(location, url))
-            marker.touch()
-            extract_tar(download_path, location)
-            marker.unlink(missing_ok=True)
+            extract_tar(download_path, location, name=url)
             overall_pbar.update(1)
 
         log.info("Download and extraction complete!")

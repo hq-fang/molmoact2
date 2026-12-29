@@ -142,3 +142,41 @@ def test_bad_koala_archive_installs_nothing(tmp_path, monkeypatch, members):
     with pytest.raises(ValueError):
         molmo2_datasets._download_koala_meta()
     assert list(tmp_path.iterdir()) == [archive]
+
+
+@pytest.mark.parametrize(("name", "archives"), [
+    ("TNL2K", ["TNL2k_train_subset_p1.zip", "TNL2k_train_subset_p13.zip"]), ("VastTrack", ["part-1.zip", "part-82.zip"])])
+def test_every_archive_of_a_dataset_is_extracted(name, archives, tmp_path, monkeypatch):
+    cls = getattr(academic_video_track_datasets, name)
+    monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path))
+    monkeypatch.setattr(cls, "_load_all_dataset_and_fps", lambda *args, **kwargs: {})
+    (tmp_path / "zip_files").mkdir()
+    for archive in archives:
+        with zipfile.ZipFile(tmp_path / "zip_files" / archive, "w") as zf:
+            zf.writestr(f"{archive}/00001.jpg", "frame")
+    cls.download()
+    assert sorted(path.name for path in (tmp_path / "train").iterdir()) == sorted(archives)
+
+
+def test_cleanup_removes_only_its_own_videos(tmp_path, monkeypatch):
+    source = molmo2_video_track_datasets.MOSESource
+    monkeypatch.setattr(source, "VIDEO_HOME", str(tmp_path))
+    monkeypatch.setattr(source, "_prepare_annotation_dir", lambda *args: None)
+    (tmp_path / "MOSE_release" / "train" / "JPEGImages" / "new").mkdir(parents=True)
+    own = tmp_path / "full_videos" / "train" / "own.mp4"
+    own.parent.mkdir(parents=True)
+    own.touch()
+    monkeypatch.setattr(source, "_create_videos", lambda items, n: [open(i["output_path"], "w").close() for i in items])
+    monkeypatch.setattr(source, "_create_clips", lambda items, n: None)
+    source.download({"new": 6})
+    assert list(own.parent.iterdir()) == [own]
+
+
+def test_video_name_that_leads_out_of_the_folder_is_refused(tmp_path, monkeypatch):
+    item = dict(frames_dir=str(tmp_path), output_path=str(tmp_path / "home" / "videos" / "../../video.mp4"), fps=6)
+    for cls, name in [(academic_video_track_datasets.TNL2K, "_create_videos"),
+                      (molmo2_video_track_datasets.MOSESource, "_create_videos"),
+                      (molmo2_video_track_datasets.MOSESource, "_create_clips")]:
+        monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path / "home"))
+        with pytest.raises(ValueError, match="leads out of"):
+            getattr(cls, name)([item])

@@ -69,10 +69,11 @@ import subprocess
 import re
 from huggingface_hub import snapshot_download, hf_hub_download
 import datasets
-import zipfile
 
 from olmo.data.dataset import Dataset, VIDEO_DATA_HOME
-from olmo.data.utils import extract_tar, maybe_download_and_unzip, maybe_download_file
+from olmo.data.utils import (
+    check_output_path, extract_once, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file
+)
 
 log = logging.getLogger(__name__)
 
@@ -291,6 +292,8 @@ class TrackingDataset(Dataset):
     @classmethod
     def _create_videos(cls, work_items, n_procs=1):
         """Convert frame dirs to videos, optionally in parallel."""
+        for item in work_items:
+            check_output_path(item['output_path'], cls.VIDEO_HOME)
         if not work_items:
             log.info(f"[{cls.DATASET_NAME}] No videos to create (frames missing or already processed).")
             return
@@ -602,9 +605,7 @@ class Mevis(TrackingDataset):
 
                 if exists(zip_path) and not exists(cls.MEVIS_DIR):
                     log.info(f"[{cls.DATASET_NAME}] Extracting {zip_path}...")
-                    with zipfile.ZipFile(zip_path, 'r') as zf:
-                        for member in tqdm(zf.infolist(), desc="MeViS_release.zip", leave=False):
-                            zf.extract(member, cls.VIDEO_HOME)
+                    extract_zip(zip_path, cls.VIDEO_HOME)
 
             assert exists(tar_path), f"[{cls.DATASET_NAME}] Expected {tar_path} after download+unzip, not found."
 
@@ -664,6 +665,7 @@ class Mevis(TrackingDataset):
                 anno_id = str(anno_id) # mask_dict keys are strings
                 mask_annot[mask_idx] = mask_dict[anno_id]
 
+            check_output_path(query_output, output_dir)
             os.makedirs(join(output_dir, video_id), exist_ok=True)
             with open(query_output, 'w') as f:
                 json.dump(mask_annot, f)
@@ -732,9 +734,7 @@ class MevisChallenge(Mevis):
 
                 if exists(zip_path) and not exists(cls.MEVIS_DIR):
                     log.info(f"[{cls.DATASET_NAME}] Extracting {zip_path}...")
-                    with zipfile.ZipFile(zip_path, 'r') as zf:
-                        for member in tqdm(zf.infolist(), desc="MeViS_release.zip", leave=False):
-                            zf.extract(member, cls.VIDEO_HOME)
+                    extract_zip(zip_path, cls.VIDEO_HOME)
 
             assert exists(tar_path), f"[{cls.DATASET_NAME}] Expected {tar_path} after download+unzip, not found."
 
@@ -782,9 +782,7 @@ class RefYoutubeVOS(TrackingDataset):
                 log.warning(f"Expected {zip_path} not found. Please download manually. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
             log.info(f"Unzipping {zip_path} to {extract_path}...")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc=split, leave=False):
-                    zf.extract(member, cls.VIDEO_HOME)
+            extract_zip(zip_path, cls.VIDEO_HOME)
 
     @classmethod
     def _precompute_gt_masks(cls):
@@ -854,6 +852,7 @@ class RefYoutubeVOS(TrackingDataset):
             
             assert len(mask_id) == 1
             mask_annot = {mask_id[0]: rle_masks}
+            check_output_path(query_output, output_dir)
             os.makedirs(join(output_dir, video_id), exist_ok=True)
             with open(query_output, 'w') as f:
                 json.dump(mask_annot, f)
@@ -971,6 +970,7 @@ class RefDavis17(TrackingDataset):
                     rle_masks.append(rle)
                 mask_annot[mid] = rle_masks
 
+            check_output_path(query_output, output_dir)
             os.makedirs(join(output_dir, video_name), exist_ok=True)
             with open(query_output, 'w') as f:
                 json.dump(mask_annot, f)
@@ -1096,6 +1096,7 @@ class ReasonVOS(TrackingDataset):
 
             assert len(obj_ids) == 1, f"Expected single obj_id for ReasonVOS, got {obj_ids}"
             mask_annot = {obj_ids[0]: rle_masks}
+            check_output_path(query_output, output_dir)
             os.makedirs(join(output_dir, video_id), exist_ok=True)
             with open(query_output, 'w') as f:
                 json.dump(mask_annot, f)
@@ -1160,9 +1161,7 @@ class Burst(TrackingDataset):
                 elif not exists(extract_path):
                     log.info(f"Unzipping {zip_path} to {extract_path}...")
                     extract_dir = join(cls.VIDEO_HOME, 'frames', data_split, data_source)
-                    with zipfile.ZipFile(zip_path, 'r') as zf:
-                        for member in tqdm(zf.infolist(), desc=data_source, leave=False):
-                            zf.extract(member, extract_dir)
+                    extract_zip(zip_path, extract_dir)
                 else:
                     log.info(f"{extract_path} already exists, skipping.")
 
@@ -1222,9 +1221,7 @@ class LVVIS(TrackingDataset):
             if not exists(zip_path):
                 log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
                 raise RuntimeError(f"Missing {zip_path}")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc="train.zip", leave=False):
-                    zf.extract(member, cls.VIDEO_HOME)
+            extract_zip(zip_path, cls.VIDEO_HOME)
         else:
             log.info(f"{extract_path} already exists, skipping.")
         
@@ -1268,9 +1265,7 @@ class YTVIS(TrackingDataset):
             raise RuntimeError(f"Missing {zip_path}")
         elif not exists(extract_path):
             log.info(f"Unzipping {zip_path} to {extract_path}...")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc="train.zip", leave=False):
-                    zf.extract(member, cls.VIDEO_HOME)
+            extract_zip(zip_path, cls.VIDEO_HOME)
         else:
             log.info(f"{extract_path} already exists, skipping.")
         
@@ -1411,9 +1406,7 @@ class ReVOS(TrackingDataset):
                 log.warning(f"Expected {zip_path} not found. Please download manually from OneDrive. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
             log.info(f"Unzipping {zip_path} to {extract_path}...")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc="JPEGImages.zip", leave=False):
-                    zf.extract(member, extract_path) # Actually unzips to VIDEO_HOME/JPEGImages/{video_id} directly
+            extract_zip(zip_path, extract_path) # Actually unzips to VIDEO_HOME/JPEGImages/{video_id} directly
         else:
             log.info(f"Videos already exist, skipping extraction.")
 
@@ -1461,9 +1454,7 @@ class MoCA(TrackingDataset):
                 log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
                 raise RuntimeError(f"Missing {zip_path}")
             log.info(f"Unzipping {zip_path} to {extract_path}...")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc="MoCA.zip", leave=False):
-                    zf.extract(member, extract_path)
+            extract_zip(zip_path, extract_path)
         else:
             log.info(f"Videos already exist, skipping extraction.")
         
@@ -1583,8 +1574,7 @@ class LaSOT(SingleObjectTrackingDataset):
             log.info(f"[LaSOT] Extracting {len(to_extract)}/{len(class_zips)} class zips "
                      f"to {annotation_dir}...")
             for zip_path in tqdm(to_extract, desc="LaSOT extract classes", leave=False):
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    zf.extractall(annotation_dir)
+                extract_zip(zip_path, annotation_dir)
         else:
             log.info(f"[LaSOT] All {len(class_zips)} class zips already extracted.")
 
@@ -1720,16 +1710,12 @@ class TNL2K(SingleObjectTrackingDataset):
         for subset_id in subset_ids:
             zip_path = join(cls.VIDEO_HOME, f"zip_files/TNL2k_train_subset_{subset_id}.zip")
             extract_path = join(cls.VIDEO_HOME, "train")
+            if exists(zip_path):
+                extract_once(zip_path, extract_path)
+                continue
+            log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
             if not exists(extract_path):
-                log.info(f"Unzipping {zip_path} to {extract_path}...")
-                if not exists(zip_path):
-                    log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
-                    raise RuntimeError(f"Missing {zip_path}")
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    for member in tqdm(zf.infolist(), desc=f"zip_files/TNL2k_train_subset_{subset_id}.zip", leave=False):
-                        zf.extract(member, extract_path)
-            else:
-                log.info(f"{extract_path} already exists, skipping.")
+                raise RuntimeError(f"Missing {zip_path}")
 
         # create videos
         video_fps = cls._load_all_dataset_and_fps()
@@ -1820,9 +1806,7 @@ class WebUAV(SingleObjectTrackingDataset):
             if not exists(zip_path):
                 log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc=f"Train_Single.zip", leave=False):
-                    zf.extract(member, extract_path)
+            extract_zip(zip_path, extract_path)
         else:
             log.info(f"{extract_path} already exists, skipping.")
 
@@ -1871,9 +1855,7 @@ class GOT10k(SingleObjectTrackingDataset):
             if not exists(zip_path):
                 log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc=f"full_data.zip", leave=False):
-                    zf.extract(member, extract_path)
+            extract_zip(zip_path, extract_path)
         else:
             log.info(f"{extract_path} already exists, skipping.")
         
@@ -1918,16 +1900,12 @@ class VastTrack(SingleObjectTrackingDataset):
         for subset_id in range(1, 83):
             zip_path = join(cls.VIDEO_HOME, f"zip_files/part-{subset_id}.zip")
             extract_path = join(cls.VIDEO_HOME, "train")
+            if exists(zip_path):
+                extract_once(zip_path, extract_path)
+                continue
+            log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
             if not exists(extract_path):
-                log.info(f"Unzipping {zip_path} to {extract_path}...")
-                if not exists(zip_path):
-                    log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
-                    raise RuntimeError(f"Missing {zip_path}")
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    for member in tqdm(zf.infolist(), desc=f"zip_files/part-{subset_id}.zip", leave=False):
-                        zf.extract(member, extract_path)
-            else:
-                log.info(f"{extract_path} already exists, skipping.")
+                raise RuntimeError(f"Missing {zip_path}")
 
         video_fps = cls._load_all_dataset_and_fps()
         work_items = []
@@ -2033,8 +2011,7 @@ class TrackingNet(SingleObjectTrackingDataset):
                           if not exists(join(frames_dir, os.path.splitext(os.path.basename(z))[0]))]
             log.info(f"[TrackingNet] {chunk}: extracting {len(to_extract)}/{len(video_zips)} video zips...")
             for zip_path in tqdm(to_extract, desc=f"{chunk} extract", leave=False):
-                with zipfile.ZipFile(zip_path, 'r') as zf:
-                    zf.extractall(frames_dir)
+                extract_zip(zip_path, frames_dir)
 
         # Create videos from frames (only for available chunks)
         video_fps = cls._load_all_dataset_and_fps()

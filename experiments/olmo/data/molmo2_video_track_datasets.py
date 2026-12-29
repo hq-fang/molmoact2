@@ -18,7 +18,9 @@ from olmo.io import (
 from olmo.torch_util import get_global_rank
 
 from olmo.data.dataset import VIDEO_DATA_HOME
-from olmo.data.utils import extract_tar, maybe_download_and_unzip, maybe_download_file
+from olmo.data.utils import (
+    check_output_path, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file
+)
 from olmo.data.academic_video_track_datasets import (
     _encode_frames_to_video_worker,
     _extract_frames_worker,
@@ -27,7 +29,6 @@ from olmo.data.academic_video_track_datasets import (
 )
 
 from huggingface_hub import snapshot_download, hf_hub_download
-import zipfile
 
 from tqdm import tqdm
 
@@ -719,10 +720,12 @@ class Molmo2TrackVideoSource:
         # Step 6: Verify
         cls._check_videos(clip_map, video_dir)
 
-        # Step 7: Optionally clean up intermediate full videos (False by default)
-        if cls.CLEANUP_FULL_VIDEOS and exists(full_video_dir):
-            log.info(f"[{cls.SOURCE_NAME}] Removing intermediate full_videos/ at {full_video_dir}")
-            shutil.rmtree(full_video_dir)
+        # Step 7: Optionally remove the full videos that step 4 has written (False by default)
+        if cls.CLEANUP_FULL_VIDEOS:
+            log.info(f"[{cls.SOURCE_NAME}] Removing {len(full_video_items)} intermediate videos in {full_video_dir}")
+            for item in full_video_items:
+                if exists(item['output_path']):
+                    os.remove(item['output_path'])
 
     @classmethod
     def _verify_frames(cls, frames_dir, video_fps_map, sample_size=10):
@@ -738,6 +741,8 @@ class Molmo2TrackVideoSource:
     @classmethod
     def _create_videos(cls, work_items, n_procs=1):
         """Encode frame dirs to full videos using multiprocessing."""
+        for item in work_items:
+            check_output_path(item['output_path'], cls.VIDEO_HOME)
         if not work_items:
             log.info(f"[{cls.SOURCE_NAME}] No full videos to create.")
             return
@@ -764,6 +769,8 @@ class Molmo2TrackVideoSource:
     @classmethod
     def _create_clips(cls, work_items, n_procs=1):
         """Create clips from full videos (symlink if no trimming, ffmpeg trim otherwise)."""
+        for item in work_items:
+            check_output_path(item['output_path'], cls.VIDEO_HOME)
         if not work_items:
             log.info(f"[{cls.SOURCE_NAME}] No clips to create.")
             return
@@ -872,9 +879,7 @@ Download APTv2.zip from https://1drv.ms/f/s!AimBgYV7JjTlgckmLjVg2Z7B3DZXeQ?e=cHU
             )
             raise RuntimeError(f"Missing {annotation_dir} and {zip_file}")
         log.info(f"[{cls.SOURCE_NAME}] Extracting {zip_file}...")
-        with zipfile.ZipFile(zip_file, 'r') as zf:
-            for member in tqdm(zf.infolist(), desc=f"[{cls.SOURCE_NAME}] Extracting"):
-                zf.extract(member, cls.VIDEO_HOME)
+        extract_zip(zip_file, cls.VIDEO_HOME)
 
 class DanceTrackSource(Molmo2TrackVideoSource):
     SOURCE_NAME = 'dancetrack'
@@ -944,9 +949,7 @@ class DanceTrackSource(Molmo2TrackVideoSource):
 
             if not exists(extract_dir):
                 log.info(f"[{cls.SOURCE_NAME}] Extracting {fname}.zip...")
-                with zipfile.ZipFile(zip_file, 'r') as zf:
-                    for member in tqdm(zf.infolist(), desc=f"Extracting {fname}"):
-                        zf.extract(member, cls.VIDEO_HOME)
+                extract_zip(zip_file, cls.VIDEO_HOME)
 
             # If extracted directory is different from final frames_root, move contents and clean up
             if extract_dir != frames_root:
@@ -959,7 +962,10 @@ class DanceTrackSource(Molmo2TrackVideoSource):
                         shutil.move(src, dst)
                         moved += 1
                 log.info(f"[{cls.SOURCE_NAME}] Merged {moved} items from {fname} into {frames_root}")
-                shutil.rmtree(extract_dir, ignore_errors=True)
+                if os.listdir(extract_dir):
+                    log.warning(f"[{cls.SOURCE_NAME}] {frames_root} already had the videos that stay in {extract_dir}")
+                else:
+                    os.rmdir(extract_dir)
 
 
 class SportsMOTSource(Molmo2TrackVideoSource):
@@ -1004,9 +1010,7 @@ class SportsMOTSource(Molmo2TrackVideoSource):
             log.warning(f"[{cls.SOURCE_NAME}] {zip_file} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
             raise RuntimeError(f"Missing {zip_file}")
         log.info(f"[{cls.SOURCE_NAME}] Extracting {zip_file}...")
-        with zipfile.ZipFile(zip_file, 'r') as zf:
-            for member in tqdm(zf.infolist(), desc=f"[{cls.SOURCE_NAME}] Extracting"):
-                zf.extract(member, cls.VIDEO_HOME)
+        extract_zip(zip_file, cls.VIDEO_HOME)
 
 class PersonPath22Source(Molmo2TrackVideoSource):
     SOURCE_NAME = 'personpath22'
@@ -1183,9 +1187,7 @@ class MOSESource(Molmo2TrackVideoSource):
         if not exists(release_dir):
             zip_path = join(cls.VIDEO_HOME, 'MOSE_release.zip')
             log.info(f"[{cls.SOURCE_NAME}] Extracting {zip_path}...")
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc="MOSE_release.zip", leave=False):
-                    zf.extract(member, cls.VIDEO_HOME)
+            extract_zip(zip_path, cls.VIDEO_HOME)
 
         # Untar train.tar.gz inside MOSE_release/
         train_dir = join(release_dir, 'train')
@@ -1379,9 +1381,7 @@ class SoccerNetSource(Molmo2TrackVideoSource):
             log.info(f"[{cls.SOURCE_NAME}] {split_dir} directory not found for {split}...")
             zip_file = join(annotation_dir, f"{split}.zip")
             log.info(f"[{cls.SOURCE_NAME}] Extracting {zip_file}...")
-            with zipfile.ZipFile(zip_file, 'r') as zf:
-                for member in tqdm(zf.infolist(), desc=f"[{cls.SOURCE_NAME}] Extracting {split}.zip", leave=False):
-                    zf.extract(member, annotation_dir)
+            extract_zip(zip_file, annotation_dir)
         else:
             log.info(f"[{cls.SOURCE_NAME}] Frames for split: {split} already extracted at {annotation_dir}.")
 

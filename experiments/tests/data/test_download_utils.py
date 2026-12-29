@@ -1,6 +1,9 @@
 import io
+import os
+import re
 import tarfile
 import zipfile
+from pathlib import Path
 
 import pytest
 import requests
@@ -9,6 +12,7 @@ from olmo.data import utils
 from olmo.data.molmo2_video_track_datasets import SAVSource
 
 URL = "https://example.org/archive"
+MODULES = ["academic_video_track_datasets.py", "molmo2_datasets.py", "molmo2_video_track_datasets.py"]
 
 
 class _Response(requests.Response):
@@ -119,20 +123,24 @@ def test_zip_member_stays_in_the_folder(name, tmp_path, monkeypatch):
     assert list(tmp_path.rglob("outside.txt")) == [tmp_path / "data" / "outside.txt"]
 
 
+DOWNLOADS = [
+    (utils.maybe_download_and_untar, _tar("folder/a.txt")), (utils.maybe_download_and_unzip, _zip("folder/a.txt"))]
+
+
 @pytest.mark.parametrize("expected_dir", [None, "folder"])
-@pytest.mark.parametrize(("download", "extract", "archive"), [
-    (utils.maybe_download_and_untar, (tarfile.TarFile, "extractall"), _tar("folder/a.txt")),
-    (utils.maybe_download_and_unzip, (zipfile.ZipFile, "extractall"), _zip("folder/a.txt")),
-])
-def test_extraction_that_was_cut_off_is_done_again(download, extract, archive, expected_dir, tmp_path, monkeypatch):
-    def cut_off(self, *args, **kwargs):
-        (tmp_path / "folder").mkdir()
-        (tmp_path / "folder" / "partial.txt").touch()
+@pytest.mark.parametrize(("download", "archive"), DOWNLOADS)
+@pytest.mark.parametrize("step", ["_unpack", "_move_new_files"])
+def test_extraction_that_was_cut_off_is_done_again(step, download, archive, expected_dir, tmp_path, monkeypatch):
+    def cut_off(source, target):
+        if step == "_move_new_files":
+            (tmp_path / "folder").mkdir()
+            (tmp_path / "folder" / "other.txt").touch()
         raise OSError("no space left")
 
     rest = _serve(monkeypatch, _Response(archive), _Response(archive))
     with monkeypatch.context() as context:
-        context.setattr(*extract, cut_off)
+        for name in ("_unpack_tar", "_unpack_zip") if step == "_unpack" else (step,):
+            context.setattr(utils, name, cut_off)
         with pytest.raises(OSError, match="no space left"):
             download(str(tmp_path), URL, expected_dir)
     for _ in range(2):  # the second call has nothing left to do
@@ -141,3 +149,60 @@ def test_extraction_that_was_cut_off_is_done_again(download, extract, archive, e
     assert (tmp_path / "folder" / "a.txt").exists()
     assert not rest
     assert [path.name for path in tmp_path.iterdir()] == ["folder"]
+
+
+@pytest.mark.parametrize(("download", "archive"), DOWNLOADS)
+def test_archive_does_not_replace_files(download, archive, tmp_path, monkeypatch):
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "folder" / "a.txt").write_text("ours")
+    _serve(monkeypatch, _Response(archive))
+    download(str(tmp_path), URL, "missing")
+    assert (tmp_path / "folder" / "a.txt").read_text() == "ours"
+    assert [path.name for path in tmp_path.iterdir()] == ["folder"]
+
+
+@pytest.mark.parametrize(("download", "archive"), DOWNLOADS)
+def test_archive_does_not_write_through_a_link(download, archive, tmp_path, monkeypatch):
+    data, outside = tmp_path / "data", tmp_path / "outside"
+    data.mkdir()
+    outside.mkdir()
+    (data / "folder").symlink_to(outside)
+    _serve(monkeypatch, _Response(archive))
+    with pytest.raises(ValueError, match="is a link or a file"):
+        download(str(data), URL, "missing")
+    assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize(("name", "archive"), [("a.tar.gz", _tar("folder/a.txt")), ("a.zip", _zip("folder/a.txt"))])
+def test_extract_once(name, archive, tmp_path, monkeypatch):
+    path = tmp_path / name
+    path.write_bytes(archive)
+
+    def cut_off(*args):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as context:
+        context.setattr(utils, "_move_new_files", cut_off)
+        with pytest.raises(OSError, match="no space left"):
+            utils.extract_once(str(path), str(tmp_path))
+    utils.extract_once(str(path), str(tmp_path))
+    assert (tmp_path / "folder" / "a.txt").exists()
+    (tmp_path / "folder" / "a.txt").unlink()
+    utils.extract_once(str(path), str(tmp_path))
+    assert not (tmp_path / "folder" / "a.txt").exists()
+
+
+def test_archives_are_only_unpacked_by_the_checked_functions():
+    folder = Path(utils.__file__).parent
+    found = {
+        (name, line.strip()) for name in MODULES for line in (folder / name).read_text().splitlines()
+        if re.search(r"ZipFile|tarfile|extractall|unpack_archive|[\"']tar[\"']|[\"']unzip[\"']", line)}
+    # The Koala metadata is read file by file, see _install_koala_meta
+    assert found == {("molmo2_datasets.py", 'with zipfile.ZipFile(zip_path, "r") as zf:')}
+
+
+@pytest.mark.parametrize("name", ["../video", "/video"])
+def test_output_path_outside_of_the_folder_is_refused(name, tmp_path):
+    with pytest.raises(ValueError, match="leads out of"):
+        utils.check_output_path(os.path.join(tmp_path / "videos", name), tmp_path / "videos")
+    utils.check_output_path(tmp_path / "videos" / "folder" / "video.mp4", tmp_path / "videos")

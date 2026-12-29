@@ -2,6 +2,7 @@ import os
 import subprocess
 import pandas as pd
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 import argparse
 
 def parse_timestamp(timestamp_str):
@@ -29,9 +30,11 @@ def extract_clip(row, videos_root, clips_root):
         return None
 
     out_dir = os.path.join(clips_root, participant, 'videos')
-    os.makedirs(out_dir, exist_ok=True)
     # video_id already includes participant_id (e.g., "P02_104")
     out_clip = os.path.join(out_dir, f'{video_id}_{start_str}_{end_str}.mp4')
+    if not Path(out_clip).resolve().is_relative_to(Path(clips_root).resolve()):
+        raise ValueError(f"The output path {out_clip} leads out of {clips_root}")
+    os.makedirs(out_dir, exist_ok=True)
 
     if os.path.exists(out_clip):
         return None

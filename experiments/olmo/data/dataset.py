@@ -147,3 +147,38 @@ class HfDataset(Dataset):
 
     def __len__(self):
         return len(self.dataset)
+
+
+class Ai2HfDataset(Dataset):
+    """Image questions of a Hugging Face dataset that stores the path of each image, not the image"""
+
+    def __init__(self, name, hf_source, style, flatten_annotations=False, sample=None):
+        self.hf_source = hf_source
+        self.style = style
+        self.sample = sample
+        self.data = datasets.load_dataset(hf_source, name=name, keep_in_memory=flatten_annotations)["train"]
+        if flatten_annotations:
+            self.data = [dict(ex, message_list=[msg]) for ex in self.data for msg in ex["message_list"]]
+            if sample is not None:
+                np.random.RandomState(69282).shuffle(self.data)
+                self.data = self.data[:sample]
+        elif sample is not None:
+            self.data = self.data.shuffle(seed=69282).select(range(sample))
+
+    def __len__(self):
+        return len(self.data)
+
+    def get(self, item, rng):
+        example = dict(self.data[item])
+        metadata = {}
+        for k in list(example):
+            if k.startswith("metadata/"):
+                metadata[k[len("metadata/"):]] = example.pop(k)
+        # Some rows give the full path on the machine that built the dataset
+        example["image"] = join(DATA_HOME, example["image"].split("torch_datasets/")[-1])
+        if "message_list" in example:
+            example["message_list"] = [dict(msg, style=self.style) for msg in example["message_list"]]
+        else:
+            example["style"] = self.style
+        example["metadata"] = metadata
+        return example

@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from os.path import exists, join
 
 logging.basicConfig(
@@ -216,6 +217,8 @@ def main():
             total_annotations += 1
             clip_name = f"{video_id}_{start}_{end}.mp4"
             output_path = join(segments_dir, clip_name)
+            if not Path(output_path).resolve().is_relative_to(Path(segments_dir).resolve()):
+                raise ValueError(f"The output path {output_path} leads out of {segments_dir}")
 
             tasks.append((source_path, output_path, start, end, args.re_encode, video_id))
 

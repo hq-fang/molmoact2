@@ -77,10 +77,23 @@ PixMo images below `${MOLMO_DATA_DIR}/torch_datasets/pixmo_images`, and Hugging 
 artifacts below `${HF_HOME}`. Downloads can be resumed safely because existing completed
 datasets and image files are reused.
 
-Some video and tracking datasets still require accepting a Hugging Face agreement or a
-manual download because of their upstream licenses. Those datasets are not replaced by
-the public PixMo download path; follow the error from the corresponding class in
-`olmo/data/video_datasets.py` or `olmo/data/video_object_tracking_datasets.py`.
+The tracking datasets are the ones of Molmo2: annotations come from Hugging Face, videos from their
+original sources, and frame folders are encoded with `ffmpeg` and `libopenh264` (the conda-forge build
+in the `Dockerfile` has it). Several sources need a registration, an agreement or a manual download.
+Their class in `olmo/data/academic_video_track_datasets.py` or `olmo/data/molmo2_video_track_datasets.py`
+says where to get the files and where to put them; the log says how many videos are still missing.
+Some sources are on Google Drive and some masks are run-length encoded, which needs two more packages:
+`pip install gdown pycocotools`.
+The videos of `molmo2_human_qa`, `vixmo_points_oversample` and `molmo_point_track_any` come from a
+requester-pays bucket, see the pages of `allenai/Molmo2-AskModelAnything`, `allenai/Molmo2-VideoPoint` and
+`allenai/MolmoPoint-TrackAny` on Hugging Face.
+
+The academic image and video questions of the `molmo2` mixture (`olmo/data/academic_image_datasets.py` and
+`olmo/data/academic_video_datasets.py`) also use the public sources of Molmo2. Images are downloaded with the
+annotations. Most videos, and the annotations of ActivityNet, COIN, Charades-STA, EPIC-KITCHENS, Kinetics, Moments
+in Time, NExT-QA, Perception Test, SUTD-TrafficQA and YouCook2, have to be fetched by hand: the command or the
+constructor of the class names the source and the folder. The clip scripts for COIN, EPIC-KITCHENS and Ego4D in
+`scripts/` need `ffmpeg`.
 
 ### Prompts of RoboPoint and RefSpatial
 

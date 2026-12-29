@@ -14,7 +14,7 @@ from olmo.data.academic_datasets import (
 )
 from olmo.data.academic_datasets_manual import (
     ChartQa, InfoQa, SceneTextQa, DocQa, ScienceQAImageOnly,
-    TextVqa, AOkVqa, Vqa2, TallyQa, MulSet, PointBench
+    Vqa2, MulSet, PointBench
 )
 from olmo.data.debug_pointing_datasets import PointAtTheSquare, PointAtTheSquareVideo, \
     PointAtTheSquareMultiImage
@@ -25,13 +25,13 @@ from olmo.data.video_datasets import (
     InternVid, Koala, LLaVAVideo178K, MVBench, TempCompass,
     VideoMME, EgoSchema, PerceptionTest, MLVU, LongVideoBench, NeXTQA,
     PeVideo, PlmFGQAEval, PlmFGQATrain, LVBench, LongVideoBenchCaption, Vinoground,
-    CLEVRER, STAR, FunQA, TGIF, IntentQA, VideoLocalizedNarratives, RoadTextVQA,
-    Paxion, Cinepile, TVQA, VideoEvalProMC, SportsQA, SSV2, ActivityNet, Ego4d,
-    COIN, Youcook2, MomentsInTime, NewsVideoQA, SUTDTrafficQA, SocialIQ2, How2QA,
-    EpicKitchens, VideoLocalizedNarrativesCaptionHf, QVHighlights, Tomato, TemporalBenchQa,
-    MotionBench, Dream1K, MMEVideoOCR, Ego4dCachedClips, VideoHallucer, Countix, Kinetics710,
-    CharadesSTA, MotionBenchCaption, LongText,
-    CameraBenchTrain, CinepileHf, AcademicTrackingPoints, VSIBench,
+    CLEVRER,
+    Cinepile, TVQA, VideoEvalProMC, SSV2, ActivityNet, Ego4d,
+    COIN, Youcook2, MomentsInTime, NewsVideoQA,
+    EpicKitchens, QVHighlights, Tomato, TemporalBenchQa,
+    MotionBench, Dream1K, MMEVideoOCR, VideoHallucer, Countix, Kinetics710,
+    CharadesSTA, LongText,
+    AcademicTrackingPoints, VSIBench,
 )
 from olmo.data.vixmo_datasets import (
     VixMoCaptions, VixMoCaptionsQA, VixMoClippedCaption, VixMoClipCaptionsQA,
@@ -54,11 +54,18 @@ from olmo.data.video_point_tracking_datasets import (
 )
 
 from olmo.data.dataset import Dataset, DATA_HOME, VIDEO_DATA_HOME
+from olmo.data import academic_image_datasets as academic_image
+from olmo.data import academic_video_datasets as academic_video
+from olmo.data import academic_video_track_datasets as academic_track
+from olmo.data import molmo2_video_track_datasets as molmo2_track
+from olmo.data.molmo2_datasets import (
+    Molmo2Captions, Molmo2HumanQA, Molmo2SynCaptionsQA, Molmo2SynCaptionsSubtitleQA, Molmo2VideoPoint
+)
 from olmo.data.pixmo_datasets import (
     PixMoDocs, PixMoCount, PixMoPoints, PixMoCapQa, PixMoCap, PixMoPointExplanations,
     PixMoAskModelAnything, PixMoPointsEval, DenseCaptionEval, PixMoClocks,
     CoSyn, CoSynPoint, CorrectionQa, PixMoMultiImageCapQa, PixMoMultiImageMMRCapQa,
-    PixMoMultiImageQa, PixMoMultiPoints, CoSynMultiDocs,
+    PixMoMultiImageQa, PixMoMultiPoints,
     SyntheticGround, GroundCUA
 )
 from olmo.data.spatial_datasets import (
@@ -68,7 +75,125 @@ from olmo.data.spatial_datasets import (
 from olmo.registry import registry
 
 
+# The public datasets of Molmo2. `download` fetches what is public and names the files to get by hand.
+# Some classes share names with the ones of `video_datasets` or `video_object_tracking_datasets`, which read
+# prepared local files, so they are reached through this table.
+MOLMO2_DATASETS = {
+    f"{name}_{task}": (cls, dict(task=task))
+    for name, cls, tasks in [
+        # several objects, found by an expression
+        ("mevis", academic_track.Mevis, ("track", "ground", "single_point_track")),
+        ("ref_yt_vos", academic_track.RefYoutubeVOS, ("track",)),
+        ("ref_davis17", academic_track.RefDavis17, ("track",)),
+        ("burst", academic_track.Burst, ("track", "ground", "single_point_track")),
+        ("lv_vis", academic_track.LVVIS, ("track", "ground", "single_point_track")),
+        ("yt_vis", academic_track.YTVIS, ("track",)),
+        ("vicas", academic_track.ViCaS, ("track", "ground", "single_point_track")),
+        ("revos", academic_track.ReVOS, ("track", "ground", "single_point_track")),
+        ("moca", academic_track.MoCA, ("track", "ground")),
+        # one object, given by a point
+        ("lvosv1", academic_track.LVOSv1, ("single_point_track",)),
+        ("lvosv2", academic_track.LVOSv2, ("single_point_track",)),
+        ("lasot", academic_track.LaSOT, ("single_point_track",)),
+        ("uwcot", academic_track.UWCOT, ("single_point_track",)),
+        ("webuot", academic_track.WebUOT, ("single_point_track",)),
+        ("latot", academic_track.LaTOT, ("single_point_track",)),
+        ("tnl2k", academic_track.TNL2K, ("single_point_track",)),
+        ("tnllt", academic_track.TNLLT, ("single_point_track",)),
+        ("webuav", academic_track.WebUAV, ("single_point_track",)),
+        ("got10k", academic_track.GOT10k, ("single_point_track",)),
+        ("vasttrack", academic_track.VastTrack, ("single_point_track",)),
+        ("trackingnet", academic_track.TrackingNet, ("single_point_track",)),
+    ]
+    for task in tasks
+}
+MOLMO2_DATASETS.update({
+    "molmo2_video_track": (molmo2_track.Molmo2VideoTrackInstruction, dict(task="track")),
+    "molmo2_video_track_ground": (molmo2_track.Molmo2VideoTrackInstruction, dict(task="ground")),
+    "molmo2_video_single_point_track": (
+        molmo2_track.Molmo2VideoTrackInstruction, dict(task="single_point_track")),
+    "molmo_point_track_any": (molmo2_track.MolmoPointTrackAny, dict(task="track")),
+    "molmo_point_track_syn": (molmo2_track.MolmoPointTrackSyn, dict(task="track")),
+    "molmo2_human_qa": (Molmo2HumanQA, {}),
+    "molmo2_syn_captions_qa": (Molmo2SynCaptionsQA, {}),
+    "molmo2_syn_captions_subtitle_qa": (Molmo2SynCaptionsSubtitleQA, {}),
+    "vixmo_points_oversample": (Molmo2VideoPoint, dict(
+        max_points=60, max_seconds=63, mode=["point_count", "point"],
+        multi_message_short_clips=True, oversample=True, p_multi_turn=0.2)),
+})
+# Academic image and video questions
+MOLMO2_DATASETS.update({
+    "a_okvqa_da": (academic_image.AOkVqa, dict(direct_answer=True)),
+    "a_okvqa_mc": (academic_image.AOkVqa, dict(direct_answer=False)),
+    "chart_qa_weighted": (academic_image.ChartQa, dict(weighted=True)),
+    "coco_2014_vqa_multi": (academic_image.Vqa2, {}),
+    "tally_qa": (academic_image.TallyQa, {}),
+    "text_vqa": (academic_image.TextVqa, {}),
+    "academic_points_clip_63s_2fps": (academic_video.AcademicVideoPoint, dict(
+        max_points=60, max_seconds=63, mode=["point_count", "point"], use_clips_from_metadata=True)),
+    "activitynet_all_qa": (academic_video.ActivityNet, dict(task="all", qa_format=True)),
+    "camerabench_qa": (academic_video.CameraBenchTrain, {}),
+    "charades_sta_all_qa": (academic_video.CharadesSTA, dict(task="all", qa_format=True)),
+    "cinepile": (academic_video.CinepileHf, {}),
+    "cinepile_with_sub": (academic_video.CinepileHf, dict(with_subtitle=True)),
+    "clevrer": (academic_video.CLEVRER, dict(max_per_video=10)),
+    "coin_all_qa": (academic_video.COIN, dict(task="all", qa_format=True)),
+    "countix_oe": (academic_video.Countix, dict(answer_format="oe")),
+    "ego4d_all": (academic_video.Ego4dCachedClips, dict(task="all")),
+    "epic_kitchens_qa": (academic_video.EpicKitchens, dict(qa_format=True)),
+    "funqa": (academic_video.FunQA, dict(max_per_video=10)),
+    "how2qa": (academic_video.How2QA, {}),
+    "intent_qa": (academic_video.IntentQA, {}),
+    "kinetics_qa": (academic_video.Kinetics710, dict(qa_format=True)),
+    "llava_video_mc_academic": (academic_video.LLaVAVideoAcademic, dict(answer_type="multi_choice")),
+    "llava_video_oe_academic": (academic_video.LLaVAVideoAcademic, dict(answer_type="open_ended")),
+    "moments_in_time_qa": (academic_video.MomentsInTime, dict(qa_format=True)),
+    "motionbench_train": (academic_video.MotionBenchCaption, {}),
+    "news_video_qa_filtered": (academic_video.NewsVideoQA, dict(filter_empty_answers=True)),
+    "nextqa_mc": (academic_video.NeXTQA, dict(task="multiple-choice")),
+    "paxion": (academic_video.Paxion, {}),
+    "perception_test": (academic_video.PerceptionTest, {}),
+    "qv_highlights": (academic_video.QVHighlights, {}),
+    "road_text_vqa": (academic_video.RoadTextVQA, {}),
+    "social_iq2": (academic_video.SocialIQ2, {}),
+    "sportsqa_oe": (academic_video.SportsQA, {}),
+    "star": (academic_video.STAR, dict(max_per_video=10)),
+    "star_mc": (academic_video.STAR, dict(max_per_video=10, answer_type="multi_choice")),
+    "sutd_trafficqa": (academic_video.SUTDTrafficQA, {}),
+    "tgif": (academic_video.TGIF, {}),
+    "tvqa_with_sub": (academic_video.TVQA, dict(with_subtitle=True)),
+    "video_localized_narratives": (academic_video.VideoLocalizedNarratives, {}),
+    "video_localized_narratives_caption": (academic_video.VideoLocalizedNarrativesCaptionHf, {}),
+    "youcook2_all_qa": (academic_video.Youcook2, dict(task="all", qa_format=True)),
+})
+MOLMO2_DATASETS.update({
+    f"cosyn_multidoc_{doc_type}{suffix}": (academic_image.PixmoMultiDocQa, dict(
+        doc_type=doc_type, use_exp=use_exp, max_images=5))
+    for doc_type in academic_image.PixmoMultiDocQa.DOC_TYPES
+    for suffix, use_exp in [("", False), ("_exp", True)]
+})
+# Names from before the release of the Molmo2 data
+MOLMO2_DATASETS.update({
+    "vixmo_human_qa": (Molmo2HumanQA, {}),
+    "vixmo_syn_video_capqa_v2": (Molmo2SynCaptionsQA, {}),
+    "vixmo_syn_video_capqa_with_sub_v2": (Molmo2SynCaptionsSubtitleQA, {}),
+    "vixmo3_top_level_captions_min_3": (Molmo2Captions, dict(
+        include_video_caption=True, include_merged_caption=True, include_video_frame_merged_caption=True,
+        min_score=3)),
+})
+MOLMO2_DATASETS.update({
+    f"vixmo_points_minmax_{low}_{high}": (Molmo2VideoPoint, dict(
+        min_points=low, max_points=high, max_seconds=63, mode=["point_count", "point"],
+        multi_message_short_clips=True, use_clips_from_metadata=True))
+    for low, high in [(0, 5), (6, 25), (26, 60)]
+})
+
+
 def get_dataset_by_name(dataset_name, split) -> Dataset:
+    if dataset_name in MOLMO2_DATASETS:
+        cls, kwargs = MOLMO2_DATASETS[dataset_name]
+        return cls(split=split, **kwargs)
+
     vid_home = os.environ["MOLMO_DATA_DIR"]
 
     # Video Object Tracking Datasets
@@ -178,18 +303,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return LLaVAVideo178K(split=split, answer_type="caption",
                               id_source=f"{vid_home}/video_captions/video-captions-9k.parquet",
                               cap_source="lv")
-    if dataset_name == "llava_video_oe_academic":
-        return LLaVAVideo178K(
-                            split,
-                            answer_type="open_ended",
-                            subset="academic"
-                        )
-    if dataset_name == "llava_video_mc_academic":
-        return LLaVAVideo178K(
-                            split,
-                            answer_type="multi_choice",
-                            subset="academic"
-                        )
     if dataset_name == "video_caps_human":
         return VixMoCaptions(split, subset="all", include_video_caption=True)
     if dataset_name == "video_caps_human_baseline":
@@ -270,17 +383,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
             include_video_caption=True,
             include_merged_caption=True,
             include_video_image_merged_caption=True,
-            version="v3"
-        )
-    if dataset_name == "vixmo3_top_level_captions_min_3":
-        return VixMoCaptions(
-            split,
-            subset="all",
-            include_video_transcript=False,
-            include_video_caption=True,
-            include_merged_caption=True,
-            include_video_image_merged_caption=True,
-            min_score=3,
             version="v3"
         )
     if dataset_name == "vixmo3_captions_min_3":
@@ -497,11 +599,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return VixMoSynCaptionsQA(
             split,
         )
-    if dataset_name == "vixmo_syn_video_capqa_v2":
-        return VixMoSynCaptionsQA(
-            split,
-            version='v2'
-        )
     if dataset_name == "vixmo_syn_video_capqa_v2_no_count":
         return VixMoSynCaptionsQA(
             split,
@@ -531,8 +628,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         )
     if dataset_name == 'vixmo_syn_video_capqa_with_sub':
         return VixMoSynCaptionsSubtitleQA(split)
-    if dataset_name == 'vixmo_syn_video_capqa_with_sub_v2':
-        return VixMoSynCaptionsSubtitleQA(split, version='v2')
     if dataset_name == 'vixmo_human_video_capqa_no_count_mc':
         return VixMoCaptionsQA2(split=split, subset='all', answer_type='mc', exclude_counting=True)
     if dataset_name == 'vixmo_human_video_capqa_mc':
@@ -561,8 +656,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return VixMoPointCountQA(split=split, mode='only_count', use_clip=True)
     if dataset_name == "vixmo_count_clip_mc":
         return VixMoPointCountQA(split=split, mode='mc', use_clip=True)
-    if dataset_name == 'vixmo_human_qa':
-        return VixMoHumanQA(split=split)
     if dataset_name == 'vixmo_human_qa_flat':
         return VixMoHumanQA(split=split, flat=True)
 
@@ -741,8 +834,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
             return VideoEvalProMC(split=split, difficulty=difficulty, use_resize=True)
         difficulty = "all" if len(parts) <= 4 else parts[4]
         return VideoEvalProMC(split=split, difficulty=difficulty)
-    if dataset_name == "motionbench_train":
-        return MotionBenchCaption(split=split)
     if dataset_name.startswith("motionbench"):
         return MotionBench(split=split)
     if dataset_name == "mvbench_1k":
@@ -798,54 +889,18 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return NeXTQA(split=split, task="multiple-choice", difficulty=difficulty)
     if dataset_name == "vinoground":
         return Vinoground()
-    if dataset_name == "clevrer":
-        return CLEVRER(split=split, max_per_video=10)
     if dataset_name == "clevrer_multi_correct":
         return CLEVRER(split=split, max_per_video=10, include_multiple_correct=True)
-    if dataset_name == "star":
-        return STAR(split=split, max_per_video=10)
-    if dataset_name == "star_mc":
-        return STAR(split=split, max_per_video=10, answer_type="multi_choice")
-    if dataset_name == "funqa":
-        return FunQA(split=split, max_per_video=10)
-    if dataset_name == "tgif":
-        return TGIF(split=split)
-    if dataset_name == "intent_qa":
-        return IntentQA(split=split)
-    if dataset_name == "video_localized_narratives":
-        return VideoLocalizedNarratives(split=split)
-    if dataset_name == "video_localized_narratives_caption":
-        return VideoLocalizedNarrativesCaptionHf(split=split)
-    if dataset_name == "road_text_vqa":
-        return RoadTextVQA(split=split)
-    if dataset_name == "paxion":
-        return Paxion(split=split)
-    if dataset_name == "cinepile":
-        return CinepileHf(split=split, with_subtitle=False)
     if dataset_name == "kinetics":
         return Kinetics710(split=split)
-    if dataset_name == "kinetics_qa":
-        return Kinetics710(split=split, qa_format=True)
     if dataset_name == "charades_sta":
         return CharadesSTA(split=split)
     if dataset_name == "charades_sta_qa":
         return CharadesSTA(split=split, qa_format=True)
     if dataset_name == "charades_sta_all":
         return CharadesSTA(split=split, task="all")
-    if dataset_name == "charades_sta_all_qa":
-        return CharadesSTA(split=split, task="all", qa_format=True)
-    if dataset_name == "cinepile_with_sub":
-        return CinepileHf(split=split, with_subtitle=True)
     if dataset_name == "tvqa":
         return TVQA(split=split)
-    if dataset_name == "tvqa_with_sub":
-        return TVQA(split=split, with_subtitle=True)
-    if dataset_name == "sportsqa_oe":
-        return SportsQA(split=split)
-    if dataset_name == "camerabench_qa":
-        return CameraBenchTrain(split=split)
-    if dataset_name == "countix_oe":
-        return Countix(split=split, answer_format='oe')
     if dataset_name == "countix_mc":
         return Countix(split=split, answer_format='mc')
     if dataset_name == "activitynet_caption":
@@ -854,24 +909,10 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return ActivityNet(split=split, task="qa")
     if dataset_name == "activitynet_all":
         return ActivityNet(split=split, task="all")
-    if dataset_name == "activitynet_all_qa":
-        return ActivityNet(split=split, task="all", qa_format=True)
-    if dataset_name == "how2qa":
-        return How2QA(split=split)
     if dataset_name == "news_video_qa":
         return NewsVideoQA(split=split)
-    if dataset_name == "news_video_qa_filtered":
-        return NewsVideoQA(split=split, filter_empty_answers=True)
-    if dataset_name == "sutd_trafficqa":
-        return SUTDTrafficQA(split=split)
-    if dataset_name == "social_iq2":
-        return SocialIQ2(split=split)
     if dataset_name == "epic_kitchens":
         return EpicKitchens(split=split)
-    if dataset_name == "epic_kitchens_qa":
-        return EpicKitchens(split=split, qa_format=True)
-    if dataset_name == "ego4d_all":
-        return Ego4dCachedClips(split=split, task="all")
     if dataset_name == "ego4d_mq_temporal_grounding":
         return Ego4d(
             split=split,
@@ -904,8 +945,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return COIN(split=split)
     if dataset_name == "coin_qa":
         return COIN(split=split, qa_format=True)
-    if dataset_name == "coin_all_qa":
-        return COIN(split=split, task="all", qa_format=True)
     if dataset_name == "youcook2_caption_clip":
         return Youcook2(split=split, task="caption_clip")
     if dataset_name == "youcook2_caption_start_end":
@@ -914,12 +953,8 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return Youcook2(split=split, task="all")
     if dataset_name == "youcook2_qa":
         return Youcook2(split=split, task="caption_clip", qa_format=True)
-    if dataset_name == "youcook2_all_qa":
-        return Youcook2(split=split, task="all", qa_format=True)
     if dataset_name == "moments_in_time":
         return MomentsInTime(split=split)
-    if dataset_name == 'moments_in_time_qa':
-        return MomentsInTime(split=split, qa_format=True)
     if dataset_name.startswith("qv_highlights"):  # Allowed -> qv_highlights_min_0.7
         parts = dataset_name.split("_")
         if len(parts) == 4 and "min" == parts[2]:
@@ -970,15 +1005,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         doc_type = dataset_name.split("_")[1]
         flat = dataset_name.endswith("_flat")
         return CoSyn(doc_type, split=split, use_exp=dataset_name.endswith("_exp"), flat=flat)
-    elif dataset_name.startswith("cosyn_multidoc"):
-        parts = dataset_name.split("_")
-        if parts[-1] == "exp":
-            exp = True
-            doc_type = parts[-2]
-        else:
-            exp = False
-            doc_type = parts[-1]
-        return CoSynMultiDocs(doc_type, use_exp=exp, split=split, max_images=5)
 
     # PixMo-Pointing
     elif dataset_name in ["pointing_high_freq", "pixmo_points_high_freq"]:
@@ -1129,23 +1155,17 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
     if dataset_name == "real_world_qa_no_instruction":
         assert split == "test"
         return RealWorldQa("no_instruction")
-    if dataset_name == "chart_qa_weighted":
-        return ChartQa(split, weighted=True)
     if dataset_name == "info_qa":
         return InfoQa(split)
     if dataset_name == "doc_qa":
         return DocQa(split)
     if dataset_name == "science_qa_img":
         return ScienceQAImageOnly(split)
-    if dataset_name == "coco_2014_vqa_multi":
-        return Vqa2(split, multi_question=True)
     if dataset_name == "coco_2014_vqa_8192":
         return Vqa2(split, multi_question=False, sample=8192)
     if dataset_name == "coco_2014_vqa":
         return Vqa2(split, multi_question=False)
 
-    if dataset_name == "text_vqa":
-        return TextVqa(split)
     if dataset_name == "plot_qa":
         return PlotQa(split)
     if dataset_name == "figure_qa":
@@ -1160,10 +1180,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
         return MMMU(split)
     if dataset_name in ["mmmu_test_v2"]:
         return MMMU(split, use_multi_image=True)
-    if dataset_name == "a_okvqa_da":
-        return AOkVqa(split=split, direct_answer=True)
-    if dataset_name == "a_okvqa_mc":
-        return AOkVqa(split=split, direct_answer=False)
     if dataset_name == "st_qa":
         return SceneTextQa(split=split)
     if dataset_name == "tabwmp_da":
@@ -1171,8 +1187,6 @@ def get_dataset_by_name(dataset_name, split) -> Dataset:
     if dataset_name == "countbench_qa":
         assert split == "huggingface"
         return CountBenchQa()
-    if dataset_name == "tally_qa":
-        return TallyQa(split=split)
     if dataset_name == "ai2_diagram_v2_mix_transparent":
         return AI2D(split=split, boxes="both")
     if dataset_name == "clock_bench":
@@ -1433,12 +1447,13 @@ _MISSING_INIT = object()
 
 
 def get_all_dataset_classes():
-    """Return dataset classes imported into this module."""
-    return [
+    """Return the dataset classes that `get_dataset_by_name` can construct."""
+    classes = [
         value
         for value in globals().values()
         if inspect.isclass(value) and issubclass(value, Dataset)
     ]
+    return list(dict.fromkeys(classes + [cls for cls, _ in MOLMO2_DATASETS.values()]))
 
 
 def get_dataset_class_by_name(dataset_name: str):

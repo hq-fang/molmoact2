@@ -307,14 +307,6 @@ def get_world_mesh() -> Optional[DeviceMesh]:
     return _WORLD_MESH
 
 
-def get_world_mesh() -> Optional[DeviceMesh]:
-    """
-    Get the global world mesh built with :meth:`build_world_mesh()`.
-    """
-    global _WORLD_MESH
-    return _WORLD_MESH
-
-
 def get_cp_mesh(device_mesh: DeviceMesh) -> DeviceMesh:
     """
     Get the context parallel sub-mesh associated with a ``DeviceMesh``

@@ -173,6 +173,10 @@ The release-reproduction recipes later in this document keep `--packing=true` be
 
 `--packing=true` and `--dynamic_seq_len=true` are mutually exclusive. Only enable packing for release reproduction or after profiling it as a deliberate throughput optimization for a custom workload.
 
+### Action Format
+
+The released MolmoAct2 models were trained with `--action_format=both`: the action expert learns the continuous actions, and the VLM learns to predict the same actions as discrete tokens. The commands below pass it explicitly, because the default of `train_lerobot.py` is `continuous`, which trains no action tokens and also changes what the action expert sees of the prompt. The action tokenizer covers at most 32 action dimensions; use `--action_format=continuous` for a robot with more. `--pad_packed_action_chunks` works only with `continuous`.
+
 ### Smoke Test
 
 For a quick single-dataset validation, disable packing and use dynamic sequence lengths:
@@ -195,6 +199,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --dynamic_seq_len=true \
   --ft_vlm=false \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --ft_embedding=none
 ```
 
@@ -224,6 +230,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --dynamic_seq_len=true \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --ft_embedding=lm_head \
   --lora_enable=false \
   --llm_learning_rate=1e-5 \
@@ -258,6 +266,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --dynamic_seq_len=true \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --ft_embedding=lm_head \
   --lora_enable=true \
   --lora_rank=64 \
@@ -321,6 +331,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --dynamic_seq_len=true \
   --ft_vlm=false \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --ft_embedding=none \
   --lora_enable=false \
   --action_expert_learning_rate=5e-5
@@ -445,12 +457,12 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --save_folder="checkpoints/posttrain/${EXP_NAME}" \
   --separate_vlm_dataloader=true \
   --packing=true \
-  --pad_packed_action_chunks=true \
-  --packed_action_chunk_cap=5 \
   --crop_mode=resize \
   --ft_embedding=added_tokens \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --action_expert_learning_rate=5e-5 \
   --num_flow_timesteps=4 \
   --mask_action_dim_padding=true \
@@ -540,6 +552,8 @@ HF_ACCESS_TOKEN="${HF_ACCESS_TOKEN:-}" WANDB_API_KEY="${WANDB_API_KEY:-}" torchr
   --crop_mode=resize \
   --ft_vlm=true \
   --ft_action_expert=true \
+  --action_format=both \
+  --discrete_action_tokenizer=allenai/MolmoAct2-FAST-Tokenizer \
   --action_expert_learning_rate=5e-5 \
   --num_flow_timesteps=8 \
   --mask_action_dim_padding=true \

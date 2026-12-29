@@ -170,29 +170,16 @@ def parse_mc_options_parentheses(text: str):
     return question_part, options
 
 
-def get_answer_idx_from_letter(answer: str, options: list) -> int:
+def get_answer_idx_from_letter(answer: str, options: list) -> Optional[int]:
     """
-    Extract answer index from answer string.
-    Handles formats: 'A', 'A.', 'A. content', '(A)', '(A) content'
+    Index of the option that the answer names by its letter: 'A', 'A.', 'A. content', '(A)' or '(A) content'.
+    None if the answer names no option, for example "0.99" or "chair".
     """
-    if not answer or not options:
-        return 0
-
-    answer = answer.strip()
-
-    # Try to extract letter from various formats
-    letter = None
-    if answer.startswith('(') and len(answer) > 1:
-        letter = answer[1].upper()
-    elif len(answer) >= 1:
-        letter = answer[0].upper()
-
-    if letter and letter in 'ABCD':
-        idx = ord(letter) - ord('A')
-        if 0 <= idx < len(options):
-            return idx
-
-    return 0
+    match = re.match(r"\(([A-Z])\)|([A-Z])(?:[.):]|$)", (answer or "").strip())
+    if match is None:
+        return None
+    idx = ord(match.group(1) or match.group(2)) - ord("A")
+    return idx if idx < len(options) else None
 
 
 class SAT(Dataset):
@@ -368,8 +355,8 @@ class SIMSVSI(DatasetBase):
         if fmt == "mc":
             # MCQ: parse options from question
             question_part, options = parse_mc_options_standard(question_raw)
-            if options:
-                answer_idx = get_answer_idx_from_letter(answer, options)
+            answer_idx = get_answer_idx_from_letter(answer, options)
+            if answer_idx is not None:
                 # Note: SIMSVSI has balanced answer distribution (~25% each), no shuffle needed
                 return dict(
                     video=video_path,
@@ -441,14 +428,14 @@ class VSI590K(DatasetBase):
 
         # VSI-590K has MCQ format with "Options:\nA. xxx\nB. xxx"
         question_part, options = parse_mc_options_standard(question_raw)
+        answer_idx = get_answer_idx_from_letter(answer, options)
 
         # Determine if this is video or image
         is_video = "video" in row
 
         if is_video:
             media_path = join(self.PATH, row["video"])
-            if options:
-                answer_idx = get_answer_idx_from_letter(answer, options)
+            if answer_idx is not None:
                 # Note: VSI590K has mild bias (~36% A/B, ~14% C/D), no shuffle needed
                 return dict(
                     video=media_path,
@@ -469,8 +456,7 @@ class VSI590K(DatasetBase):
         else:
             # Image sample
             media_path = join(self.PATH, row["image"])
-            if options:
-                answer_idx = get_answer_idx_from_letter(answer, options)
+            if answer_idx is not None:
                 # Note: VSI590K has mild bias (~36% A/B, ~14% C/D), no shuffle needed
                 return dict(
                     image=media_path,
@@ -632,7 +618,7 @@ class SenseNovaSI(DatasetBase):
 
     Format: JSONL with multi-image paths
     - image: list of image paths (egocentric + exocentric views)
-    - conversations: QA about spatial matching
+    - conversations: QA about spatial matching and measurement, with options or open
     """
 
     PATH = join(SPATIAL_DATA_HOME, "SenseNova-SI-800K")
@@ -659,10 +645,18 @@ class SenseNovaSI(DatasetBase):
         question = convs[0]["value"].replace("<image>", "").strip()
         answer = convs[1]["value"].strip()
 
-        # SenseNova-SI is multi-image MCQ with A, B, C, D representing different views
-        # Options are the labeled images (A, B, C, D)
+        # The question lists the options A, B, C, D, which often are images
         options = ["A", "B", "C", "D"]
         answer_idx = get_answer_idx_from_letter(answer, options)
+        if answer_idx is None:
+            # Open question, for example a distance in meters
+            return dict(
+                image=image_paths,
+                question=question,
+                answer=answer,
+                style="user_qa",
+                metadata=dict(id=row.get("id", item), num_images=len(image_paths))
+            )
 
         return dict(
             image=image_paths,  # Multi-image
@@ -811,11 +805,11 @@ class VSTP(Dataset):
 
         # Try to parse MCQ options
         question_part, options = parse_mc_options_standard(question_raw)
+        answer_idx = get_answer_idx_from_letter(answer, options)
 
         if is_multi_image:
-            if options:
+            if answer_idx is not None:
                 # Multi-image MCQ
-                answer_idx = get_answer_idx_from_letter(answer, options)
                 # Note: VSTP has mild bias (~36% A/B, ~14% C/D), no shuffle needed
                 return dict(
                     image=images,
@@ -919,9 +913,9 @@ class RefSpatialVQA(DatasetBase):
 
         # Parse MCQ options: "(A) xxx (B) xxx" format
         question_part, options = parse_mc_options_parentheses(question_raw)
+        answer_idx = get_answer_idx_from_letter(answer, options)
 
-        if options:
-            answer_idx = get_answer_idx_from_letter(answer, options)
+        if answer_idx is not None:
             style = "multi_image_mc" if len(image_paths) > 1 else "a_okvqa_mc"
 
             if len(image_paths) == 1:
@@ -1012,7 +1006,8 @@ class RefSpatialPoint(DatasetBase):
         """
         question = question.replace("<image>", "").strip()
         question_part, options = parse_mc_options_parentheses(question)
-        choice = options[get_answer_idx_from_letter(answer, options)] if options else ""
+        answer_idx = get_answer_idx_from_letter(answer, options)
+        choice = "" if answer_idx is None else options[answer_idx]
         if choice in ("closer", "farther"):
             first, second = dict.fromkeys(COORDINATE_PATTERN.findall(question_part))
             preposition = "to" if choice == "closer" else "from"
@@ -1138,10 +1133,10 @@ class RefSpatial(DatasetBase):
 
         # Parse MCQ options: "(A) xxx (B) xxx" format
         question_part, options = parse_mc_options_parentheses(question_raw)
+        answer_idx = get_answer_idx_from_letter(answer, options)
 
-        if options:
+        if answer_idx is not None:
             # MCQ format
-            answer_idx = get_answer_idx_from_letter(answer, options)
             # Note: RefSpatial has balanced distribution (A:47%, B:47%), no shuffle needed
             # Also contains coordinate options that shouldn't be shuffled
             style = "multi_image_mc" if len(image_paths) > 1 else "a_okvqa_mc"

@@ -1,0 +1,48 @@
+from types import SimpleNamespace
+
+import pytest
+
+from launch_scripts.train_lerobot import _apply_depth_gate_args, get_model
+from olmo.models.molmoact2.molmoact2 import MolmoAct2Config
+
+
+def _args(gate=None, per_layer=None, init_bias=None):
+    return SimpleNamespace(
+        action_expert_depth_gate=gate,
+        action_expert_depth_gate_per_layer=per_layer,
+        action_expert_depth_gate_init_bias=init_bias,
+    )
+
+
+def _gate(cfg):
+    return (
+        cfg.action_expert_depth_gate,
+        cfg.action_expert_depth_gate_per_layer,
+        cfg.action_expert_depth_gate_init_bias,
+    )
+
+
+@pytest.mark.parametrize(
+    ("checkpoint", "args", "expected"),
+    [
+        pytest.param((True, True, -2.0), _args(), (True, True, -2.0), id="gated-checkpoint-is-kept"),
+        pytest.param((False, False, -4.0), _args(), (False, False, -4.0), id="ungated-checkpoint-is-kept"),
+        pytest.param((False, False, -4.0), _args(True, True), (True, True, -4.0), id="flags-add-a-gate"),
+        pytest.param((True, True, -4.0), _args(False), (False, False, -4.0), id="flag-removes-the-gate"),
+    ],
+)
+def test_depth_gate_args_only_override_when_given(checkpoint, args, expected):
+    cfg = MolmoAct2Config(
+        action_expert_depth_gate=checkpoint[0],
+        action_expert_depth_gate_per_layer=checkpoint[1],
+        action_expert_depth_gate_init_bias=checkpoint[2],
+    )
+
+    _apply_depth_gate_args(cfg, args)
+
+    assert _gate(cfg) == expected
+
+
+def test_per_layer_flag_without_a_gate_is_rejected():
+    with pytest.raises(ValueError, match="requires --action_expert_depth_gate=true"):
+        _apply_depth_gate_args(MolmoAct2Config(), _args(per_layer=True))

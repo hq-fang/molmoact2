@@ -88,6 +88,12 @@ from olmo.util import (
 
 log = logging.getLogger(__name__)
 
+_DEPTH_GATE_FIELDS = (
+    "action_expert_depth_gate",
+    "action_expert_depth_gate_per_layer",
+    "action_expert_depth_gate_init_bias",
+)
+
 
 def get_model(checkpoint, model, frame_loading_backend: str = "torchcodec_exact"):
     if checkpoint == "8b":
@@ -158,10 +164,24 @@ def get_model(checkpoint, model, frame_loading_backend: str = "torchcodec_exact"
         vision_backbone=model_cfg.vision_backbone,
         data_formatter=model_cfg.data_formatter,
         mm_preprocessor=video_pre_processor_cfg,
-        bi_directional_attn=model_cfg.bi_directional_attn
+        bi_directional_attn=model_cfg.bi_directional_attn,
+        **{name: getattr(model_cfg, name) for name in _DEPTH_GATE_FIELDS if hasattr(model_cfg, name)},
     )
 
     return _apply_lerobot_molmoact2_defaults(model_cfg)
+
+
+def _apply_depth_gate_args(model_cfg, args) -> None:
+    """Keep the depth gate of the starting checkpoint unless the command line sets it."""
+    for name in _DEPTH_GATE_FIELDS:
+        value = getattr(args, name)
+        if value is not None:
+            setattr(model_cfg, name, value)
+    if not model_cfg.action_expert_depth_gate:
+        if args.action_expert_depth_gate_per_layer:
+            raise ValueError("--action_expert_depth_gate_per_layer=true requires --action_expert_depth_gate=true.")
+        # Turning the gate off also turns off the per-layer variant of the checkpoint.
+        model_cfg.action_expert_depth_gate_per_layer = False
 
 
 
@@ -264,18 +284,24 @@ def main():
     parser.add_argument(
         "--action_expert_depth_gate",
         type=_parse_bool_arg,
-        default=False,
+        default=None,
         metavar="BOOL",
-        help="If true, learn a scalar gate that scales depth-token conditioning before the action expert.",
+        help=(
+            "If true, learn a scalar gate that scales depth-token conditioning before the action expert. "
+            "Defaults to the setting of the starting checkpoint."
+        ),
     )
     parser.add_argument(
         "--action_expert_depth_gate_per_layer",
         type=_parse_bool_arg,
-        default=False,
+        default=None,
         metavar="BOOL",
-        help="If true, learn a separate depth gate for each selected action-expert conditioning layer.",
+        help=(
+            "If true, learn a separate depth gate for each selected action-expert conditioning layer. "
+            "Defaults to the setting of the starting checkpoint."
+        ),
     )
-    parser.add_argument("--action_expert_depth_gate_init_bias", default=-4.0, type=float)
+    parser.add_argument("--action_expert_depth_gate_init_bias", default=None, type=float)
     parser.add_argument("--action_expert_causal_attn", type=_parse_bool_arg, default=False, metavar="BOOL")
     parser.add_argument("--action_expert_detach_vlm", type=_parse_bool_arg, default=False, metavar="BOOL")
     parser.add_argument("--ft_vlm", type=_parse_bool_arg, default=False, metavar="BOOL")
@@ -583,9 +609,7 @@ def main():
     model_cfg.data_formatter.add_setup_tokens = bool(args.add_setup_tokens)
     model_cfg.data_formatter.add_control_tokens = bool(args.add_control_tokens)
     model_cfg.vision_backbone.use_image_augmentation = args.img_aug
-    model_cfg.action_expert_depth_gate = bool(args.action_expert_depth_gate)
-    model_cfg.action_expert_depth_gate_per_layer = bool(args.action_expert_depth_gate_per_layer)
-    model_cfg.action_expert_depth_gate_init_bias = float(args.action_expert_depth_gate_init_bias)
+    _apply_depth_gate_args(model_cfg, args)
     model_cfg.action_expert.causal_attn = bool(args.action_expert_causal_attn)
     model_cfg.action_expert_detach_vlm = bool(args.action_expert_detach_vlm)
 

@@ -713,11 +713,20 @@ def resolve_checkpoint(path_or_filename: str | None, filename: str) -> Path:
     return Path(hf_hub_download(repo_id=DEFAULT_DEPTH_REPO, filename=filename, token=_hf_token()))
 
 
+def repo_id_of_local_dataset(root: Path) -> str:
+    """Repo id of a dataset folder: its path below the dataset root, for example ``owner/dataset``."""
+    for base in (os.environ.get("LEROBOT_DATA_ROOT"), HF_LEROBOT_HOME):
+        if base:
+            with suppress(ValueError):
+                return root.relative_to(Path(base).expanduser().resolve()).as_posix()
+    return root.name
+
+
 def resolve_dataset(repo_id_or_path: str, output_dir: str | None, revision: str | None) -> DatasetLocation:
     maybe_path = Path(repo_id_or_path).expanduser()
     if maybe_path.exists():
         root = maybe_path.resolve()
-        repo_id = root.name
+        repo_id = repo_id_of_local_dataset(root)
     else:
         repo_id = repo_id_or_path
         root = HF_LEROBOT_HOME / repo_id

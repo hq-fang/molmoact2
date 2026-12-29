@@ -499,8 +499,8 @@ class RoboPoint(DatasetBase):
     - conversations: QA with different answer formats
 
     Data sources:
-    - region_ref/object_ref (667K): Points [(x, y), ...] → style="pointing"
-    - coco (100K): Boxes [(x, y, w, h), ...] → style="detection"
+    - region_ref/object_ref (667K): Points [(x, y), ...] → style="pointing", prompt is the original question
+    - coco (100K): Boxes [(x, y, w, h), ...] → style="detection", label is the object of the original question
     - coco/ocr_vqa/gqa/text_vqa (598K): Text answers → style="user_qa"
     """
 
@@ -539,6 +539,19 @@ class RoboPoint(DatasetBase):
             pass
         return False
 
+    @staticmethod
+    def _pointing_question(question: str) -> str:
+        """The question without its last sentence, which asks for a list of tuples between 0 and 1."""
+        return re.split(r"\s*Your answer should be formatted as", question, maxsplit=1)[0]
+
+    @staticmethod
+    def _detection_label(question: str) -> str:
+        """The object in "Find all instances of <object>. Format the result as ..."."""
+        match = re.match(r"Find all instances of (.+?)\.?\s*Format the result as", question, re.DOTALL)
+        if match is None:
+            raise ValueError(f"Not a RoboPoint detection question: {question!r}")
+        return match.group(1)
+
     def load(self):
         with open(self.json_path, 'r') as f:
             data = json.load(f)
@@ -571,22 +584,6 @@ class RoboPoint(DatasetBase):
             points = parse_point_tuples(answer_str)
 
             if len(points) > 0:
-                # Extract label from question
-                label = "target"
-                q_lower = question.lower()
-                if "left of" in q_lower:
-                    label = "left region"
-                elif "right of" in q_lower:
-                    label = "right region"
-                elif "above" in q_lower:
-                    label = "above region"
-                elif "below" in q_lower:
-                    label = "below region"
-                elif "vacant" in q_lower or "empty" in q_lower:
-                    label = "vacant space"
-                elif "find all" in q_lower:
-                    label = "objects"
-
                 # Check if it's boxes (x, y, w, h) or points (x, y)
                 if points.shape[1] == 4:
                     # Boxes: convert (x, y, w, h) → (x1, y1, x2, y2) format
@@ -599,7 +596,7 @@ class RoboPoint(DatasetBase):
                         image=image_path,
                         boxes=boxes_scaled,
                         box_scale=100,
-                        label=label,
+                        label=self._detection_label(question),
                         style="detection",
                         metadata=dict(id=row.get("id", ""), answer_type="boxes")
                     )
@@ -609,9 +606,10 @@ class RoboPoint(DatasetBase):
 
                     return dict(
                         image=image_path,
+                        question=self._pointing_question(question),
                         points=points_scaled,
                         point_scale=100,
-                        label=label,
+                        label="target",
                         style="pointing",
                         metadata=dict(id=row.get("id", ""), answer_type="points")
                     )
@@ -845,6 +843,9 @@ class VSTP(Dataset):
             )
 
 
+COORDINATE_PATTERN = re.compile(r'\([01]\.\d+,\s*[01]\.\d+\)')
+
+
 def _has_coordinate_answer(answer: str) -> bool:
     """Check if answer contains coordinate like (0.407, 0.852)."""
     return bool(re.search(r'\(0\.\d+,\s*0\.\d+\)', answer))
@@ -966,20 +967,11 @@ class RefSpatialPoint(DatasetBase):
     Format: JSON with image paths
     - Filters for questions with coordinate answers like "(A) (0.407, 0.852)"
     - Converts to pointing format: style="pointing", points=[[x, y]]
-    - Questions like "Which point is closest to the camera?" -> "Point to the closest location."
+    - The prompt is the original question with its candidate points
     """
 
     PATH = join(SPATIAL_DATA_HOME, "RefSpatial")
     SUBSETS = ["2D", "3D", "Simulator"]
-
-    # Prompt templates for pointing conversion
-    POINTING_PROMPTS = [
-        "Point to the {description}.",
-        "Indicate the {description}.",
-        "Show me the {description}.",
-        "Where is the {description}?",
-        "Locate the {description}.",
-    ]
 
     def __init__(self, split: str = "train", sample: int = None, subset: str = None):
         self.subset = subset
@@ -1009,20 +1001,22 @@ class RefSpatialPoint(DatasetBase):
 
         return data
 
-    def _question_to_pointing_label(self, question: str) -> str:
-        """Convert question to pointing label/description."""
-        q_lower = question.lower()
+    def _pointing_question_and_label(self, question: str, answer: str) -> tuple:
+        """The question whose answer is the point in `answer`, and a short label for that point.
 
-        if "closest" in q_lower or "nearest" in q_lower:
-            if "observer" in q_lower or "camera" in q_lower:
-                return "point closest to the observer"
-            return "closest point"
-        elif "farthest" in q_lower or "furthest" in q_lower:
-            return "farthest point"
-        elif "closer" in q_lower:
-            return "closer point"
-        else:
-            return "indicated location"
+        "Which point is farther ...? (A) <point> (B) <point>" is kept as it is. "Is <p1> closer or farther
+        ... than <p2>? (A) farther (B) closer" is answered by a word and `answer` always names <p1>, so it
+        becomes "Which point is <word> ... , <p1> or <p2>?".
+        """
+        question = question.replace("<image>", "").strip()
+        question_part, options = parse_mc_options_parentheses(question)
+        choice = options[get_answer_idx_from_letter(answer, options)] if options else ""
+        if choice in ("closer", "farther"):
+            first, second = dict.fromkeys(COORDINATE_PATTERN.findall(question_part))
+            preposition = "to" if choice == "closer" else "from"
+            return f"Which point is {choice} {preposition} the camera, {first} or {second}?", f"{choice} point"
+        relation = re.search(r"closest|nearest|closer|farthest|farther", question_part.lower())
+        return question, f"{relation.group()} point" if relation else "indicated location"
 
     def get(self, item, rng):
         row = self.data[item]
@@ -1047,15 +1041,14 @@ class RefSpatialPoint(DatasetBase):
         x, y = coord
         points = np.array([[x * 100, y * 100]], dtype=np.float32)
 
-        # Generate pointing label
-        question_part, _ = parse_mc_options_parentheses(question_raw)
-        label = self._question_to_pointing_label(question_part)
+        question, label = self._pointing_question_and_label(question_raw, answer)
 
         # Use single image (first one if multiple)
         image_path = image_paths[0] if image_paths else ""
 
         return dict(
             image=image_path,
+            question=question,
             points=points,
             point_scale=100,
             label=label,
@@ -1063,7 +1056,7 @@ class RefSpatialPoint(DatasetBase):
             metadata=dict(
                 id=row.get("id", ""),
                 subset=row.get("_subset", ""),
-                original_question=question_part,
+                original_question=question_raw,
                 original_answer=answer,
             )
         )

@@ -55,8 +55,8 @@ punct = [
     '(', ')', '=', '+', '\\', '_', '-',
     '>', '<', '@', '`', ',', '?', '!']
 
-periodStrip = re.compile("(?!<=\d)(\.)(?!\d)")
-commaStrip = re.compile("(\d)(\,)(\d)")
+periodStrip = re.compile(r"(?!<=\d)(\.)(?!\d)")
+commaStrip = re.compile(r"(\d)(\,)(\d)")
 
 
 def processPunctuation(inText):

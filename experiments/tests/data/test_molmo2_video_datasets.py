@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from launch_scripts.sft import get_training_mixture
+from olmo.data import academic_video_track_datasets, molmo2_video_track_datasets
 from olmo.data.dataset import Dataset
 from olmo.data.get_dataset import (
     MOLMO2_VIDEO_DATASETS, get_dataset_by_name, get_dataset_class_by_name
@@ -39,6 +40,29 @@ def test_public_video_datasets_can_be_downloaded():
     for name in MOLMO2_VIDEO_DATASETS:
         download = get_dataset_class_by_name(name).download
         assert download.__func__ is not Dataset.download.__func__, name
+
+
+@pytest.mark.parametrize("cls", [
+    molmo2_video_track_datasets.Molmo2VideoTrackInstruction, molmo2_video_track_datasets.Molmo2VideoTrack])
+def test_track_download_visits_each_video_source_once(cls, monkeypatch):
+    rows = datasets.Dataset.from_list([
+        dict(video="v", clip="v_0", fps=6, video_dataset="mose", start_frame=0, end_frame=5)])
+    monkeypatch.setattr(molmo2_video_track_datasets, "_load_hf_dataset", lambda *args, **kwargs: rows)
+    seen = {}
+    for name, source in molmo2_video_track_datasets.get_video_source(cls.SOURCES).items():
+        monkeypatch.setattr(source, "download", lambda clips, n_procs, split, name=name: seen.update({name: clips}))
+    cls.download(n_procs=1)
+    assert sorted(seen) == sorted(cls.SOURCES)
+    assert list(seen["mose"]) == ["v_0"]
+
+
+@pytest.mark.parametrize("name", ["TNL2K", "WebUAV", "GOT10k", "VastTrack"])
+def test_missing_archive_is_named(name, tmp_path, monkeypatch, caplog):
+    cls = getattr(academic_video_track_datasets, name)
+    monkeypatch.setattr(cls, "VIDEO_HOME", str(tmp_path))
+    with pytest.raises(RuntimeError, match="Missing"):
+        cls.download()
+    assert cls.MANUAL_DOWNLOAD_INSTRUCTION in caplog.text
 
 
 @pytest.mark.parametrize("task", ["track", "ground", "single_point_track"])

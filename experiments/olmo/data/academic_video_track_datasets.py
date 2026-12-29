@@ -1,3 +1,4 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with small fixes to the download.
 """
 Academic video object tracking datasets.
 
@@ -1724,7 +1725,7 @@ class TNL2K(SingleObjectTrackingDataset):
             if not exists(extract_path):
                 log.info(f"Unzipping {zip_path} to {extract_path}...")
                 if not exists(zip_path):
-                    log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
+                    log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                     raise RuntimeError(f"Missing {zip_path}")
                 with zipfile.ZipFile(zip_path, 'r') as zf:
                     for member in tqdm(zf.infolist(), desc=f"zip_files/TNL2k_train_subset_{subset_id}.zip", leave=False):
@@ -1819,7 +1820,7 @@ class WebUAV(SingleObjectTrackingDataset):
         if not exists(extract_path):
             log.info(f"Unzipping {zip_path} to {extract_path}...")
             if not exists(zip_path):
-                log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
+                log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
             with zipfile.ZipFile(zip_path, 'r') as zf:
                 for member in tqdm(zf.infolist(), desc=f"Train_Single.zip", leave=False):
@@ -1870,7 +1871,7 @@ class GOT10k(SingleObjectTrackingDataset):
         if not exists(extract_path):
             log.info(f"Unzipping {zip_path} to {extract_path}...")
             if not exists(zip_path):
-                log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
+                log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                 raise RuntimeError(f"Missing {zip_path}")
             with zipfile.ZipFile(zip_path, 'r') as zf:
                 for member in tqdm(zf.infolist(), desc=f"full_data.zip", leave=False):
@@ -1922,7 +1923,7 @@ class VastTrack(SingleObjectTrackingDataset):
             if not exists(extract_path):
                 log.info(f"Unzipping {zip_path} to {extract_path}...")
                 if not exists(zip_path):
-                    log.warning(f"Expected {zip_path} not found. Please download manually from {cls.VIDEO_URL}")
+                    log.warning(f"Expected {zip_path} not found. {cls.MANUAL_DOWNLOAD_INSTRUCTION}")
                     raise RuntimeError(f"Missing {zip_path}")
                 with zipfile.ZipFile(zip_path, 'r') as zf:
                     for member in tqdm(zf.infolist(), desc=f"zip_files/part-{subset_id}.zip", leave=False):

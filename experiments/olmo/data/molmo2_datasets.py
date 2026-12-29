@@ -1,3 +1,4 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with one corrected message.
 import atexit
 import json
 import logging
@@ -679,10 +680,10 @@ class Molmo2SynCaptionsQA(DatasetBase):
     VIDEO_DOWNLOAD_INSTRUCTIONS = (
         "See the HF repo README for download instructions:\n"
         "  https://huggingface.co/datasets/allenai/Molmo2-VideoCapQA\n"
-        "Place downloaded videos under MOLMO_DATA_DIR/video_datasets/molmo2-youtube-cc/ so the structure is:\n"
-        "  molmo2-youtube-cc/youtube-cc-exist/{video_id}/{video_file}\n"
-        "  molmo2-youtube-cc/youtube-cc-kw/{video_id}/{video_file}\n"
-        "  molmo2-youtube-cc/youtube-cc-temporal/{video_id}/{video_file}"
+        "Place downloaded videos under MOLMO_DATA_DIR/video_datasets/youtube-cc/ so the structure is:\n"
+        "  youtube-cc/youtube-cc-exist/{video_id}/{video_file}\n"
+        "  youtube-cc/youtube-cc-kw/{video_id}/{video_file}\n"
+        "  youtube-cc/youtube-cc-temporal/{video_id}/{video_file}"
     )
 
     @classmethod

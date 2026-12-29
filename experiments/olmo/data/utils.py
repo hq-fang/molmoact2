@@ -1,3 +1,5 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with checks added to the downloads.
+import hashlib
 import logging
 import multiprocessing
 import os
@@ -37,10 +39,28 @@ def save_local_dataset(dataset: datasets.Dataset, location: str, n_procs, n_val=
     logging.info("Done")
 
 
-def maybe_download_and_unzip(location, url, expected_dir=None):
+def _extraction_marker(location, url):
+    """This file exists while the archive of `url` is extracted, so it stays when the extraction is cut off."""
+    return join(location, f".extracting-{hashlib.sha256(url.encode()).hexdigest()[:16]}")
+
+
+def _is_extracted(location, url, expected_dir):
     expected_dir = join(location, expected_dir) if expected_dir else location
-    expected_dir = Path(expected_dir)
-    if exists(expected_dir) and not dir_is_empty(expected_dir):
+    return (
+        exists(expected_dir) and not dir_is_empty(expected_dir) and not exists(_extraction_marker(location, url)))
+
+
+def extract_tar(path, location):
+    """Extract a tar archive; a member that would land outside of `location` raises an error."""
+    with tarfile.open(path, 'r:*') as tar_ref:
+        members = tar_ref.getmembers()
+        for member in tqdm(members, desc="  Files", unit="file", leave=False):
+            tar_ref.extract(member, location, filter="data")
+
+
+def maybe_download_and_unzip(location, url, expected_dir=None):
+    if _is_extracted(location, url, expected_dir):
+        expected_dir = join(location, expected_dir or "")
         log.info(f"Skip downloading {url} since {expected_dir} exists")
     else:
         download_and_unzip(location, url)
@@ -59,8 +79,11 @@ def download_and_unzip(location, url):
 
         # Extract the zip file
         log.info(f"Extracting to {location}...")
+        marker = Path(_extraction_marker(location, url))
+        marker.touch()
         with zipfile.ZipFile(download_path, 'r') as zip_ref:
             zip_ref.extractall(location)
+        marker.unlink()
         log.info("Extraction complete!")
 
     finally:
@@ -71,13 +94,12 @@ def download_and_unzip(location, url):
 
 
 def maybe_download_and_untar(location, url, expected_dir=None):
-    expected_dir = join(location, expected_dir) if expected_dir else location
-    if exists(expected_dir) and not dir_is_empty(expected_dir):
-        log.info(f"Skip downloading {url} since {expected_dir} exists")
+    if _is_extracted(location, url, expected_dir):
+        log.info(f"Skip downloading {url} since {join(location, expected_dir or '')} exists")
     else:
         log.info(f"Starting download and extraction process for {url}")
         download_and_untar(location, url)
-        log.info(f"Successfully completed download and extraction to {expected_dir}")
+        log.info(f"Successfully completed download and extraction to {location}")
 
 
 def download_and_untar(location, url):
@@ -98,15 +120,10 @@ def download_and_untar(location, url):
             # Extract the tar file
             overall_pbar.set_description("Extracting...")
             log.info(f"Extracting to {location}...")
-            with tarfile.open(download_path, 'r:*') as tar_ref:
-                # Get list of members to extract for progress tracking
-                members = tar_ref.getmembers()
-
-                # Extract with progress bar
-                with tqdm(total=len(members), desc="  Files", unit="file", leave=False) as extract_pbar:
-                    for member in members:
-                        tar_ref.extract(member, location)
-                        extract_pbar.update(1)
+            marker = Path(_extraction_marker(location, url))
+            marker.touch()
+            extract_tar(download_path, location)
+            marker.unlink()
             overall_pbar.update(1)
 
         log.info("Download and extraction complete!")
@@ -125,9 +142,14 @@ def maybe_download_file(url, filename):
     target_dir = dirname(filename)
     os.makedirs(target_dir, exist_ok=True)
     temp_fd, temp_path = tempfile.mkstemp(dir=target_dir, prefix='.tmp_download_')
-    log.info(f"Downloading {url}...")
-    _download_file(url, temp_path)
-    os.replace(temp_path, filename)
+    os.close(temp_fd)
+    try:
+        log.info(f"Downloading {url}...")
+        _download_file(url, temp_path)
+        os.replace(temp_path, filename)
+    finally:
+        if exists(temp_path):
+            os.remove(temp_path)
 
 
 def _download_file(url, filename):
@@ -136,11 +158,13 @@ def _download_file(url, filename):
             import gdown
         except ImportError:
             raise ImportError("Install gdown to download gdrive files")
-        gdown.download(url, filename, quiet=False, fuzzy=True)
+        if gdown.download(url, filename, quiet=False, fuzzy=True) is None:
+            raise RuntimeError(f"Could not download {url}")
         return
 
     # Send a GET request to the URL
-    response = requests.get(url, stream=True)
+    response = requests.get(url, stream=True, timeout=60)
+    response.raise_for_status()
     # Get the total file size
     total_size = int(response.headers.get('content-length', 0))
 
@@ -155,6 +179,10 @@ def _download_file(url, filename):
         for data in response.iter_content(chunk_size=1024):
             size = file.write(data)
             progress_bar.update(size)
+        received = file.tell()
+    # The length counts the bytes on the wire, which differ from the ones written if the server compresses
+    if total_size and "content-encoding" not in response.headers and received != total_size:
+        raise RuntimeError(f"Got {received} of {total_size} bytes from {url}")
 
 
 def setup_pil():

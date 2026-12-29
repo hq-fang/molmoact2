@@ -1,3 +1,4 @@
+# From https://github.com/allenai/molmo2 (Apache-2.0), commit f3cb1085fbb97c4a4d7fdcadd77cf871bf37a88a, with small fixes to the download.
 import logging
 import os
 import json
@@ -191,7 +192,7 @@ class Molmo2VideoTrackInstruction(TrackingDataset):
                 )
 
         # Download + create videos per source
-        for source, source_cls in get_video_source(sources).items():
+        for source, source_cls in get_video_source(sources or cls.SOURCES).items():
             clip_map = source_clip_map.get(source, {})
             log.info(f"Processing source '{source}' ({len(clip_map)} clips)...")
             source_cls.download(clip_map, n_procs, split='train')
@@ -305,7 +306,7 @@ class Molmo2VideoTrack(TrackingDataset):
             )
 
         # Download + create videos per source
-        for source, source_cls in get_video_source(sources).items():
+        for source, source_cls in get_video_source(sources or cls.SOURCES).items():
             clip_map = source_clip_map.get(source, {})
             log.info(f"Processing source '{source}' ({len(clip_map)} clips)...")
             source_cls.download(clip_map, n_procs, split='train')
@@ -853,8 +854,8 @@ Download APTv2.zip from https://1drv.ms/f/s!AimBgYV7JjTlgckmLjVg2Z7B3DZXeQ?e=cHU
         # video_name == clip_name == "{difficulty}_{category}_{vid_id}"
         try:
             difficulty, category, vid_id = video_name.split('_', 2)
-        except ValueError:
-            breakpoint()
+        except ValueError as e:
+            raise ValueError(f"Expected an APTv2 clip name {{difficulty}}_{{category}}_{{video}}, got {video_name!r}") from e
         return join(cls.VIDEO_HOME, 'APTv2', 'data', difficulty, category, vid_id)
 
     @classmethod

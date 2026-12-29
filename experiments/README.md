@@ -82,6 +82,8 @@ original sources, and frame folders are encoded with `ffmpeg` and `libopenh264` 
 in the `Dockerfile` has it). Several sources need a registration, an agreement or a manual download.
 Their class in `olmo/data/academic_video_track_datasets.py` or `olmo/data/molmo2_video_track_datasets.py`
 says where to get the files and where to put them; the log says how many videos are still missing.
+Some sources are on Google Drive and some masks are run-length encoded, which needs two more packages:
+`pip install gdown pycocotools`.
 The videos of `molmo2_human_qa`, `vixmo_points_oversample` and `molmo_point_track_any` come from a
 requester-pays bucket, see the pages of `allenai/Molmo2-AskModelAnything`, `allenai/Molmo2-VideoPoint` and
 `allenai/MolmoPoint-TrackAny` on Hugging Face.

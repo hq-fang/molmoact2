@@ -1,3 +1,4 @@
+import os
 import tempfile
 import threading
 import unittest
@@ -24,6 +25,16 @@ class _RecordingModel:
         return SimpleNamespace(actions=np.zeros((1, 15, 8), dtype=np.float32))
 
 
+def _load_policy(server, snapshot):
+    with (
+        mock.patch.object(server, "snapshot_download", return_value=str(snapshot)),
+        mock.patch.object(server, "AutoProcessor"),
+        mock.patch.object(server, "AutoModelForImageTextToText") as auto_model,
+    ):
+        auto_model.from_pretrained.return_value = torch.nn.Linear(2, 2, dtype=torch.bfloat16)
+        return server.Policy("repo", "cpu", torch.bfloat16)
+
+
 class DroidServerTest(unittest.TestCase):
     def test_policy_selects_continuous_inference_mode(self) -> None:
         model = _RecordingModel()
@@ -44,20 +55,30 @@ class DroidServerTest(unittest.TestCase):
         self.assertEqual(model.kwargs["inference_action_mode"], "continuous")
         self.assertNotIn("action_mode", model.kwargs)
 
-    def test_policy_uses_the_checkpoint_code_unchanged(self) -> None:
+    def test_policy_leaves_the_checkpoint_code_on_disk_alone(self) -> None:
+        # The lines that the servers used to rewrite, in the snapshot and in the default modules cache.
+        source = (
+            "        trajectory = torch.randn(\n"
+            "            device=device,\n            dtype=torch.float32,\n            generator=generator,\n        )\n"
+            "        return value.detach().cpu().numpy().astype(np.float32, copy=False)\n"
+        )
         for server in (host_server_droid, host_server_yam):
             with self.subTest(server=server.__name__), tempfile.TemporaryDirectory() as root:
-                modeling = Path(root, "modeling_molmoact2.py")
-                modeling.write_text("dtype=torch.float32,\n")
-                with (
-                    mock.patch.object(server, "snapshot_download", return_value=root),
-                    mock.patch.object(server, "AutoProcessor"),
-                    mock.patch.object(server, "AutoModelForImageTextToText") as auto_model,
-                ):
-                    auto_model.from_pretrained.return_value = torch.nn.Linear(2, 2, dtype=torch.bfloat16)
-                    policy = server.Policy("repo", "cpu", torch.bfloat16)
+                snapshot = Path(root, "snapshot")
+                cached = Path(root, ".cache/huggingface/modules/transformers_modules/snapshot")
+                files = [folder / "modeling_molmoact2.py" for folder in (snapshot, cached)]
+                for file in files:
+                    file.parent.mkdir(parents=True)
+                    file.write_text(source)
+                with mock.patch.dict(os.environ, {"HOME": root}):
+                    _load_policy(server, snapshot)
+                for file in files:
+                    self.assertEqual(file.read_text(), source)
 
-                self.assertEqual(modeling.read_text(), "dtype=torch.float32,\n")
+    def test_policy_keeps_the_input_handling_of_the_model(self) -> None:
+        for server in (host_server_droid, host_server_yam):
+            with self.subTest(server=server.__name__), tempfile.TemporaryDirectory() as root:
+                policy = _load_policy(server, root)
                 self.assertNotIn("_move_inputs_to_device", vars(policy.model))
 
 

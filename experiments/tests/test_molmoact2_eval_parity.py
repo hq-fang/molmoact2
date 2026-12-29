@@ -122,30 +122,42 @@ def test_hf_backend_loads_custom_action_processor_without_model_config(tmp_path,
     assert calls == [(str(tmp_path), {"local_files_only": True, "token": None})]
 
 
-def test_inference_normalization_errors_fail_closed():
-    from scripts.inference_molmoact2 import (
-        _maybe_normalize_state,
-        _maybe_unnormalize_action,
+def test_standalone_inference_runs_the_policy_on_raw_observations(monkeypatch, tmp_path, capsys):
+    from PIL import Image
+    from scripts import inference_molmoact2
+
+    calls = {}
+
+    class FakePolicy:
+        def __init__(self, config):
+            calls["config"] = config
+            self._handles = SimpleNamespace(n_obs_steps=1)
+
+        def eval(self):
+            return self
+
+        def generate_action_chunk_from_observations(self, observations, *, norm_tag):
+            calls["observations"], calls["norm_tag"] = observations, norm_tag
+            return torch.zeros(1, 10, 7), None, "robot_action"
+
+    paths = []
+    for value in (10, 20):
+        paths.append(str(tmp_path / f"{value}.png"))
+        Image.new("RGB", (4, 4), (value,) * 3).save(paths[-1])
+    monkeypatch.setattr(inference_molmoact2, "MolmoAct2Policy", FakePolicy)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["inference_molmoact2.py", "--checkpoint", "ckpt", "--images", *paths, "--prompt", "pick up the cup"]
+        + ["--state", "0.5", "2.0", "--norm_tag", "libero", "--num_steps", "4"],
     )
 
-    class FailingProcessor:
-        @staticmethod
-        def normalize_state(*args, **kwargs):
-            raise ValueError("missing state statistics")
+    inference_molmoact2.main()
 
-        @staticmethod
-        def unnormalize_action(*args, **kwargs):
-            raise ValueError("missing action statistics")
-
-    processor = FailingProcessor()
-    config = SimpleNamespace(
-        robot_processor=SimpleNamespace(
-            build_preprocessor=lambda: processor,
-            build_postprocessor=lambda: processor,
-        )
-    )
-
-    with pytest.raises(ValueError, match="missing state statistics"):
-        _maybe_normalize_state(config, np.zeros(2, dtype=np.float32), "missing")
-    with pytest.raises(ValueError, match="missing action statistics"):
-        _maybe_unnormalize_action(config, np.zeros((1, 2), dtype=np.float32), "missing")
+    (obs,) = calls["observations"]
+    images = [value for key, value in obs.items() if key.startswith("observation.images")]
+    assert [int(image[0, 0, 0]) for image in images] == [10, 20]
+    np.testing.assert_array_equal(obs["observation.state"], np.asarray([0.5, 2.0], dtype=np.float32))
+    assert obs["task"] == "pick up the cup"
+    assert calls["norm_tag"] == calls["config"].norm_tag == "libero"
+    assert calls["config"].num_steps == 4
+    assert "(1, 10, 7)" in capsys.readouterr().out

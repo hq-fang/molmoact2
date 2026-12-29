@@ -73,7 +73,11 @@ def _cache_seq_len_int(past_key_values: Optional[Cache]) -> int:
 def _cache_max_len_int(past_key_values: Optional[Cache]) -> int:
     if past_key_values is None:
         return -1
-    max_len = past_key_values.get_max_cache_shape()
+    # transformers 5.20 renamed get_max_cache_shape to get_max_length.
+    if hasattr(past_key_values, "get_max_cache_shape"):
+        max_len = past_key_values.get_max_cache_shape()
+    else:
+        max_len = past_key_values.get_max_length()
     if torch.is_tensor(max_len):
         return int(max_len.item())
     return int(max_len)
@@ -140,6 +144,8 @@ class _DepthDecodeStaticLayerCache:
     def get_max_cache_shape(self) -> int:
         return -1
 
+    get_max_length = get_max_cache_shape
+
     def reset(self) -> None:
         self.cumulative_length = 0
 
@@ -159,6 +165,8 @@ class _DepthDecodeStaticCache(Cache):
 
     def get_max_cache_shape(self, layer_idx: int = 0) -> int:
         return self.layers[layer_idx].get_max_cache_shape()
+
+    get_max_length = get_max_cache_shape
 
     def reset(self) -> None:
         for layer in self.layers:

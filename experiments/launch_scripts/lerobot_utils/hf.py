@@ -277,7 +277,7 @@ def get_hf_model_config(checkpoint: str, frame_loading_backend: str = "torchcode
             add_control_tokens=bool(getattr(hf_config, "add_control_tokens", True)),
         ),
         mm_preprocessor=mm_preprocessor,
-        # The exported model always lets image tokens attend to each other, as the released weights were trained.
+        # The exported model always lets image tokens attend to each other.
         bi_directional_attn="image_tokens",
         action_expert=action_expert,
         add_action_expert=has_action_expert,

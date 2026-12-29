@@ -44,7 +44,9 @@ from torch.distributed.checkpoint.metadata import Metadata, TensorStorageMetadat
 
 from olmo.config import StrEnum
 from olmo.io import PathOrStr, normalize_path, clear_directory, dir_is_empty, is_url
-from olmo.torch_util import barrier, get_fs_local_rank, get_global_rank, is_distributed, gc_cuda, get_world_size
+from olmo.torch_util import (
+    barrier, get_element_size, get_fs_local_rank, get_global_rank, is_distributed, gc_cuda, get_world_size,
+)
 
 from torch.distributed._tensor import DTensor, DeviceMesh
 from torch.distributed._tensor.placement_types import Replicate

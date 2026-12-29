@@ -28,7 +28,7 @@ from olmo.data.download_urls import (
 )
 from olmo.preprocessing.detect_counting_question import is_pixmo_point_and_count_question
 from olmo.preprocessing.image_preprocessor import load_pil_image, save_images, load_image
-from olmo.util import transpose_dict_of_lists, flatten_lists, resource_path
+from olmo.util import transpose_dict_of_lists, flatten_lists, resource_path, split_into_groups
 from olmo.io import read_json, file_exists, is_dir, list_directory, write_file
 
 if DATA_HOME is not None:
@@ -1812,7 +1812,7 @@ class GroundCUA(DatasetBase):
         image_error_cnt = 0
 
         if n_procs > 1:
-            with mp.Pool(n_procs) as pool:
+            with Pool(n_procs) as pool:
                 results = pool.map(_process_ground_cua_example, args_list)
 
             for result, status, msg in tqdm(results, desc="Collecting results"):

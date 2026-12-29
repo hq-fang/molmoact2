@@ -62,3 +62,12 @@ def test_max_action_dim_is_inferred_from_mixture_metadata():
         )
         == 32
     )
+
+
+def test_libero_goal_is_the_libero_mixture():
+    libero = get_lerobot_training_data_plan("libero")
+    libero_metadata = dict(TAG_METADATA_BY_TAG)
+    libero_goal = get_lerobot_training_data_plan("libero_goal")
+
+    assert libero_goal == libero
+    assert dict(TAG_METADATA_BY_TAG) == libero_metadata

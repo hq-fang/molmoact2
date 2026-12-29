@@ -113,12 +113,12 @@ The primary use case for this repo is adapting MolmoAct2 to a new LeRobot datase
 
 ### Register A Mixture
 
-For a single LeRobot dataset, use `build_single_lerobot_mixture` and register the builder in `MOLMOACT2_LEROBOT_MIXTURES`. `libero_goal` is the minimal built-in example:
+For a single LeRobot dataset, use `build_single_lerobot_mixture` and register the builder in `MOLMOACT2_LEROBOT_MIXTURES`. `libero` is the minimal built-in example:
 
 ```python
-def build_molmoact2_libero_goal():
+def build_molmoact2_libero():
     return build_single_lerobot_mixture(
-        name="libero_goal",
+        name="libero",
         tag="libero",
         repo_ids=["allenai/MolmoAct2-LIBERO-Dataset"],
         action_key="action",
@@ -135,7 +135,7 @@ def build_molmoact2_libero_goal():
     )
 
 
-MOLMOACT2_LEROBOT_MIXTURES["libero_goal"] = build_molmoact2_libero_goal
+MOLMOACT2_LEROBOT_MIXTURES["libero"] = build_molmoact2_libero
 ```
 
 For a new embodiment, create a new tag and describe the robot/action convention literally:

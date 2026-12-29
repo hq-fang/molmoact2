@@ -83,6 +83,15 @@ def get_trainable_params(model):
     log.info(f'Number of trainable parameters: {trainable_para_num:,d}')
 
 
+def _keep_saved_image_attention(model_cfg, saved_model_cfg) -> None:
+    """A resumed run keeps the attention among image tokens that it was started with."""
+    saved = getattr(saved_model_cfg, "bi_directional_attn", None)
+    current = getattr(model_cfg, "bi_directional_attn", None)
+    if saved != current:
+        log.warning("Resuming with bi_directional_attn=%r of the saved run instead of %r", saved, current)
+        model_cfg.bi_directional_attn = saved
+
+
 def _checkpoint_has_lora(checkpoint_dir: str | None) -> bool:
     if not checkpoint_dir:
         return False
@@ -197,8 +206,9 @@ def run_trainer(cfg: TrainConfig) -> None:
             lastest_checkpoint = None
         if lastest_checkpoint:
             log.info(f"Resuming from {lastest_checkpoint}")
+            saved_config: TrainConfig = TrainConfig.load(join(cfg.save_folder, "config.yaml"))
+            _keep_saved_image_attention(cfg.model, saved_config.model)
             if get_global_rank() == 0:
-                saved_config: TrainConfig = TrainConfig.load(join(cfg.save_folder, "config.yaml"))
                 if saved_config.model != cfg.model:
                     log.warning("Model config does not match the one resuming from")
                 if saved_config.optimizer != cfg.optimizer:

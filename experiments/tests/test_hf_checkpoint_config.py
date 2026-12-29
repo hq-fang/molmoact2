@@ -9,6 +9,7 @@ import pytest
 from launch_scripts.lerobot_utils.hf import get_hf_model_config
 from olmo.hf_model import configuration_molmoact2
 from olmo.hf_model.convert_molmoact2_to_hf import _validate_release_config
+from olmo.train.run_trainer import _keep_saved_image_attention
 from tests.test_hf_model_molmoact2 import _tiny_config
 
 
@@ -38,3 +39,12 @@ def test_export_warns_when_the_image_attention_changes(caplog, mode, warns):
         _validate_release_config(config)
 
     assert ("bi_directional_attn" in caplog.text) == warns
+
+
+@pytest.mark.parametrize("saved", [None, "image_tokens"])
+def test_resumed_run_keeps_its_image_attention(saved):
+    current = SimpleNamespace(bi_directional_attn="image_tokens")
+
+    _keep_saved_image_attention(current, SimpleNamespace(bi_directional_attn=saved))
+
+    assert current.bi_directional_attn == saved

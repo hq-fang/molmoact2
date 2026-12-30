@@ -5,28 +5,79 @@ import logging
 import os
 import shutil
 import tarfile
-import tempfile
 import uuid
 import zipfile
+from contextlib import contextmanager
 from os.path import dirname, join, exists
 from pathlib import Path
 
 import requests
 from tqdm import tqdm
 
-from olmo.io import dir_is_empty
-
 log = logging.getLogger(__name__)
 
 
-def _staging_dir(location, name):
-    """Folder that an archive is unpacked in. It is left behind when the files were not all moved to `location`."""
-    return join(location, f".extracting-{hashlib.sha256(name.encode()).hexdigest()[:16]}")
+def _hash(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:16]
+
+
+def _marker(location, name):
+    """This file exists while the files of an archive are moved to `location`, so it stays when that is cut off."""
+    return join(location, f".moving-{_hash(name)}")
 
 
 def _is_extracted(location, url, expected_dir):
-    expected_dir = join(location, expected_dir) if expected_dir else location
-    return exists(expected_dir) and not dir_is_empty(expected_dir) and not exists(_staging_dir(location, url))
+    folder = join(location, expected_dir) if expected_dir else location
+    # Names with a dot are ours: downloads and unpacked archives that were cut off
+    return (
+        os.path.isdir(folder) and any(not name.startswith(".") for name in os.listdir(folder))
+        and not exists(_marker(location, url)))
+
+
+def _new_name(path):
+    """A name next to `path` that no other process uses. The file or folder is hidden and keeps the ending."""
+    folder, name = os.path.split(path)
+    return join(folder, f".tmp-{uuid.uuid4().hex}{''.join(Path(name).suffixes[-1:])}")
+
+
+@contextmanager
+def output_file(path, root=None):
+    """Yield a new name to write to. The file moves to `path` when the block ends without an error.
+
+    So no link at `path` is followed, and a run that is cut off leaves no half file at `path`.
+    With `root`, `path` must lie below it, see `check_output_path`.
+    """
+    if root is not None:
+        check_output_path(path, root)
+    if dirname(path):
+        os.makedirs(dirname(path), exist_ok=True)
+    temporary = _new_name(path)
+    os.close(os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+    try:
+        yield temporary
+        os.replace(temporary, path)
+    finally:
+        if os.path.lexists(temporary):
+            os.remove(temporary)
+
+
+@contextmanager
+def output_folder(path, root=None):
+    """The same for a new folder. A folder with files, a link or a file at `path` is an error."""
+    if root is not None:
+        check_output_path(path, root)
+    temporary = _new_name(path)
+    os.makedirs(temporary)
+    try:
+        yield temporary
+        os.rename(temporary, path)
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+
+
+def write_json(data, path, root=None, **kwargs):
+    with output_file(path, root) as temporary, open(temporary, 'w') as f:
+        json.dump(data, f, **kwargs)
 
 
 def _move_new_files(source, target):
@@ -34,9 +85,16 @@ def _move_new_files(source, target):
     n_kept = 0
     for name in os.listdir(source):
         new, old = join(source, name), join(target, name)
+        is_folder = os.path.isdir(new)
         if not os.path.lexists(old):
-            os.rename(new, old)
-        elif os.path.isdir(new) and not os.path.islink(new):
+            try:
+                os.rename(new, old)
+                continue
+            except OSError:
+                # Another process that unpacks the same archive can have made the folder in the meantime
+                if not (is_folder and os.path.isdir(old)):
+                    raise
+        if is_folder:
             if os.path.islink(old) or not os.path.isdir(old):
                 raise ValueError(f"The archive has a folder {name!r}, but {old} is a link or a file")
             n_kept += _move_new_files(new, old)
@@ -51,18 +109,20 @@ def _extract(unpack, path, location, name):
     Files that are already in `location` are kept: other archives, files placed by hand and caches can be there.
     `name` identifies the archive when its extraction is repeated after it was cut off.
     """
-    staging = _staging_dir(location, name or os.path.basename(path))
-    shutil.rmtree(staging, ignore_errors=True)
+    name = name or os.path.basename(path)
+    staging = join(location, f".unpacking-{_hash(name)}-{uuid.uuid4().hex}")
     os.makedirs(staging)
     try:
         unpack(path, staging)
-    except BaseException:
+        with output_file(_marker(location, name)):
+            pass
+        n_kept = _move_new_files(staging, location)
+        # Another process with the same archive can have removed it
+        Path(_marker(location, name)).unlink(missing_ok=True)
+    finally:
         shutil.rmtree(staging, ignore_errors=True)
-        raise
-    n_kept = _move_new_files(staging, location)
     if n_kept:
         log.warning(f"{n_kept} files of {path} were already in {location} and have been kept as they are")
-    shutil.rmtree(staging)
 
 
 def _unpack_tar(path, location):
@@ -106,7 +166,8 @@ def extract_once(archive, location):
         return
     log.info(f"Extracting {archive} to {location}...")
     (extract_zip if zipfile.is_zipfile(archive) else extract_tar)(archive, location)
-    done.touch()
+    with output_file(str(done)):
+        pass
 
 
 def check_output_path(path, root):
@@ -118,14 +179,6 @@ def check_output_path(path, root):
         raise ValueError(f"The output path {path} leads out of {root}")
 
 
-def write_json(data, path, root):
-    """Write `data` to `path`, which holds names from an annotation file and must lie below `root`."""
-    check_output_path(path, root)
-    os.makedirs(dirname(path), exist_ok=True)
-    with open(path, 'w') as f:
-        json.dump(data, f)
-
-
 def maybe_download_and_unzip(location, url, expected_dir=None):
     if _is_extracted(location, url, expected_dir):
         expected_dir = join(location, expected_dir or "")
@@ -135,10 +188,8 @@ def maybe_download_and_unzip(location, url, expected_dir=None):
 
 
 def download_and_unzip(location, url):
-    unique_id = str(uuid.uuid4())
-
     os.makedirs(location, exist_ok=True)
-    download_path = join(location, unique_id)
+    download_path = join(location, f".download-{uuid.uuid4()}")
 
     try:
         # Download the file
@@ -167,10 +218,8 @@ def maybe_download_and_untar(location, url, expected_dir=None):
 
 
 def download_and_untar(location, url):
-    unique_id = str(uuid.uuid4())
-
     os.makedirs(location, exist_ok=True)
-    download_path = join(location, unique_id)
+    download_path = join(location, f".download-{uuid.uuid4()}")
 
     try:
         # Overall progress: 2 main phases (download + extract)
@@ -200,17 +249,37 @@ def maybe_download_file(url, filename):
     if exists(filename):
         log.info(f"{filename} already exists")
         return
-    target_dir = dirname(filename)
-    os.makedirs(target_dir, exist_ok=True)
-    temp_fd, temp_path = tempfile.mkstemp(dir=target_dir, prefix='.tmp_download_')
-    os.close(temp_fd)
-    try:
-        log.info(f"Downloading {url}...")
-        _download_file(url, temp_path)
-        os.replace(temp_path, filename)
-    finally:
-        if exists(temp_path):
-            os.remove(temp_path)
+    log.info(f"Downloading {url}...")
+    with output_file(filename) as temporary:
+        _download_file(url, temporary)
+        try:
+            _check_content(temporary, os.path.basename(filename))
+        except ValueError as e:
+            raise ValueError(f"{url} did not send {os.path.basename(filename)}: {e}") from e
+
+
+def _check_content(path, name):
+    """Raise a ValueError when a file does not hold what its name says, for example an error page or half a file."""
+    with open(path, 'rb') as f:
+        start = f.read(1024).lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+        if start.startswith((b"<!doctype", b"<html", b"<?xml", b"<head", b"<body")):
+            raise ValueError("it is a web page")
+        f.seek(0)
+        if name.endswith(".json"):
+            json.load(f)
+        elif name.endswith(".jsonl"):
+            for line in f:
+                if line.strip():
+                    json.loads(line)
+        elif name.endswith(".parquet"):
+            head = f.read(4)
+            f.seek(-min(4, os.path.getsize(path)), os.SEEK_END)
+            if (head, f.read()) != (b"PAR1", b"PAR1"):
+                raise ValueError("it is not a complete Parquet file")
+    if name.endswith(".zip") and not zipfile.is_zipfile(path):
+        raise ValueError("it is not a complete zip archive")
+    if name.endswith((".tar", ".tar.gz", ".tgz")) and not tarfile.is_tarfile(path):
+        raise ValueError("it is not a tar archive")
 
 
 def _download_file(url, filename):

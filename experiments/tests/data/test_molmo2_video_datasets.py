@@ -1,7 +1,9 @@
 import json
 import random
+import subprocess
 import tarfile
 import zipfile
+from pathlib import Path
 
 import datasets
 import numpy as np
@@ -220,3 +222,87 @@ def test_masks_are_not_written_through_a_link(tmp_path, monkeypatch):
     assert list(outside.iterdir()) == []
     precompute("other")
     assert json.loads((masks / "other" / "query.json").read_text()) == {"0": ["rle"]}
+
+
+def _fake_ffmpeg(monkeypatch, module, error=None):
+    """ffmpeg that writes the frame list, or its last argument, to the output"""
+    def run(cmd, **kwargs):
+        target = Path(cmd[-1] % 1 if "%05d" in cmd[-1] else cmd[-1])
+        target.write_text(Path(cmd[cmd.index("-i") + 1]).read_text())
+        if error is not None:
+            raise error
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(module.subprocess, "run", run)
+
+
+def test_encoding_writes_nothing_through_links(tmp_path, monkeypatch):
+    frames, videos, outside = tmp_path / "frames", tmp_path / "videos", tmp_path / "outside.txt"
+    frames.mkdir()
+    videos.mkdir()
+    (frames / "0001.jpg").touch()
+    outside.write_text("keep")
+    (videos / "a.mp4.filelist.txt").symlink_to(outside)
+    (videos / "a.mp4").symlink_to(outside)
+    _fake_ffmpeg(monkeypatch, academic_video_track_datasets)
+    academic_video_track_datasets.encode_frames_to_video(str(frames), str(videos / "a.mp4"), 6)
+    assert (videos / "a.mp4").read_text() == f"file '{frames}/0001.jpg'\n"
+    assert not (videos / "a.mp4").is_symlink()
+    assert outside.read_text() == "keep"
+    assert sorted(path.name for path in videos.iterdir()) == ["a.mp4", "a.mp4.filelist.txt"]
+
+
+def test_encoding_that_is_cut_off_leaves_nothing(tmp_path, monkeypatch):
+    (tmp_path / "frames").mkdir()
+    (tmp_path / "frames" / "0001.jpg").touch()
+    (tmp_path / "in.mp4").write_text("video")
+    track, molmo2 = academic_video_track_datasets, molmo2_video_track_datasets
+    with monkeypatch.context() as context:
+        _fake_ffmpeg(context, track, KeyboardInterrupt())
+        for call in (
+            lambda: track.encode_frames_to_video(str(tmp_path / "frames"), str(tmp_path / "out" / "a.mp4"), 6),
+            lambda: track.extract_frames(str(tmp_path / "in.mp4"), str(tmp_path / "out" / "frames")),
+            lambda: molmo2.split_video_ffmpeg(str(tmp_path / "in.mp4"), str(tmp_path / "out" / "clip.mp4"), 0, 1)):
+            with pytest.raises(KeyboardInterrupt):
+                call()
+            assert list((tmp_path / "out").iterdir()) == []
+    _fake_ffmpeg(monkeypatch, track)
+    track.extract_frames(str(tmp_path / "in.mp4"), str(tmp_path / "out" / "frames"))
+    assert [path.name for path in (tmp_path / "out" / "frames").iterdir()] == ["frame_00001.jpg"]
+
+
+def test_seadrones_frame_folders(tmp_path, monkeypatch):
+    source = molmo2_video_track_datasets.SeaDronesSeeSource
+    monkeypatch.setattr(source, "VIDEO_HOME", str(tmp_path / "sea"))
+    images = tmp_path / "sea" / "Compressed" / "train"
+    images.mkdir(parents=True)
+    for name in ("7.jpg", "8.jpg"):
+        (images / name).write_text(name)
+
+    def prepare(video):
+        (tmp_path / "sea" / "instances_train_objects_in_water.json").write_text(json.dumps(dict(
+            videos=[dict(id=1, name="/data/DJI_1.MP4"), dict(id=2, name=video)],
+            images=[dict(video_id=1, frame_index=1, file_name="7.png"), dict(video_id=1, frame_index=0, file_name="8.png"),
+                    dict(video_id=2, frame_index=0, file_name="7.png")])))
+        source._prepare_annotation_dir()
+
+    # The last part of this name is "..", which leads out of the folder. Nothing stays, so the next start does it all
+    with pytest.raises(ValueError, match="leads out of"):
+        prepare("/data/...MP4")
+    assert not (tmp_path / "sea" / "frames").exists()
+    prepare("/data/DJI_1.MP4")
+    frames = tmp_path / "sea" / "frames"
+    assert {path.relative_to(frames).as_posix(): path.read_text() for path in frames.rglob("*.jpg")} == {
+        "DJI_1/00000.jpg": "8.jpg", "DJI_1/00001.jpg": "7.jpg", "DJI_1_2/00000.jpg": "7.jpg"}
+
+
+def test_dancetrack_merges_both_archives_and_replaces_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(molmo2_video_track_datasets.DanceTrackSource, "VIDEO_HOME", str(tmp_path))
+    for archive, videos in (("train1", ["a", "b"]), ("train2", ["b", "c"])):
+        with zipfile.ZipFile(tmp_path / f"{archive}.zip", "w") as zf:
+            for video in videos:
+                zf.writestr(f"{archive}/{video}/img1/1.jpg", archive)
+    molmo2_video_track_datasets.DanceTrackSource._prepare_annotation_dir()
+    assert {path.name: (path / "img1" / "1.jpg").read_text() for path in (tmp_path / "train").iterdir()} == {
+        "a": "train1", "b": "train1", "c": "train2"}
+    assert [path.name for path in (tmp_path / "train2").iterdir()] == ["b"]
+    assert not (tmp_path / "train1").exists()

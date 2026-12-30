@@ -19,7 +19,8 @@ from olmo.torch_util import get_global_rank
 
 from olmo.data.dataset import VIDEO_DATA_HOME
 from olmo.data.utils import (
-    check_output_path, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file
+    check_output_path, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file, output_file,
+    output_folder
 )
 from olmo.data.academic_video_track_datasets import (
     _encode_frames_to_video_worker,
@@ -71,23 +72,23 @@ def split_video_ffmpeg(input_video, output_video, start_sec, duration_sec):
         start_sec: Start time in seconds
         duration_sec: Duration of clip in seconds
     """
-    os.makedirs(os.path.dirname(output_video), exist_ok=True)
-    cmd = [
-        'ffmpeg',
-        '-ss', str(start_sec),
-        '-i', input_video,
-        '-t', str(duration_sec),
-        '-c:v', 'libopenh264',
-        '-b:v', '4M',
-        '-pix_fmt', 'yuv420p',
-        '-g', '60',
-        '-movflags', '+faststart',
-        '-y',
-        output_video,
-    ]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise RuntimeError(f"FFmpeg error: {result.stderr}")
+    with output_file(output_video) as temporary:
+        cmd = [
+            'ffmpeg',
+            '-ss', str(start_sec),
+            '-i', input_video,
+            '-t', str(duration_sec),
+            '-c:v', 'libopenh264',
+            '-b:v', '4M',
+            '-pix_fmt', 'yuv420p',
+            '-g', '60',
+            '-movflags', '+faststart',
+            '-y',
+            temporary,
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"FFmpeg error: {result.stderr}")
 
 
 def _split_video_worker(item):
@@ -100,10 +101,9 @@ def _split_video_worker(item):
     output_path = item['output_path']
 
     try:
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-
         if item.get('is_same_video'):
-            shutil.copy2(source_video, output_path)
+            with output_file(output_path) as temporary:
+                shutil.copy2(source_video, temporary)
             return output_path, True, None
 
         fps = item['fps']
@@ -1236,11 +1236,8 @@ class MOSEv2Source(Molmo2TrackVideoSource):
         # Concatenate split tar parts into single tar
         if tar_parts and not exists(tar_path):
             log.info(f"[{cls.SOURCE_NAME}] Concatenating {len(tar_parts)} split tar parts to create {tar_path}...")
-            subprocess.run(
-                ["cat"] + tar_parts,
-                stdout=open(tar_path, 'wb'),
-                check=True,
-                )
+            with output_file(tar_path) as temporary, open(temporary, 'wb') as f:
+                subprocess.run(["cat"] + tar_parts, stdout=f, check=True)
 
         # Extract train.tar.gz → train/JPEGImages/
         if exists(tar_path):
@@ -1667,27 +1664,26 @@ class SeaDronesSeeSource(Molmo2TrackVideoSource):
         for img in ann['images']:
             vid_frames[img['video_id']].append(img)
 
-        # Create symlinked frame directories
-        os.makedirs(frames_root, exist_ok=True)
-        for vid_id, frames in tqdm(vid_frames.items(), desc="Creating frame directories"):
-            if vid_id not in vid_names:
-                log.warning(f"[{cls.SOURCE_NAME}] video_id {vid_id} has {len(frames)} images but no entry in videos list, skipping")
-                continue
-            vid_name = vid_names[vid_id]
-            vid_dir = join(frames_root, vid_name)
-            if exists(vid_dir):
-                continue
-            check_output_path(vid_dir, frames_root)
-            os.makedirs(vid_dir, exist_ok=True)
+        # Create symlinked frame directories, all of them or none
+        with output_folder(frames_root) as temporary:
+            for vid_id, frames in tqdm(vid_frames.items(), desc="Creating frame directories"):
+                if vid_id not in vid_names:
+                    log.warning(f"[{cls.SOURCE_NAME}] video_id {vid_id} has {len(frames)} images but no entry in videos list, skipping")
+                    continue
+                vid_name = vid_names[vid_id]
+                vid_dir = join(temporary, vid_name)
+                check_output_path(vid_dir, temporary)
+                if exists(vid_dir):
+                    continue
+                os.makedirs(vid_dir)
 
-            frames.sort(key=lambda x: x['frame_index'])
-            for i, frame in enumerate(frames):
-                # Annotation says .png but actual files are .jpg
-                src_name = frame['file_name'].replace('.png', '.jpg')
-                src = join(img_dir, src_name)
-                dst = join(vid_dir, f"{i:05d}.jpg")
-                if not exists(dst) and exists(src):
-                    os.symlink(os.path.abspath(src), dst)
+                frames.sort(key=lambda x: x['frame_index'])
+                for i, frame in enumerate(frames):
+                    # Annotation says .png but actual files are .jpg
+                    src_name = frame['file_name'].replace('.png', '.jpg')
+                    src = join(img_dir, src_name)
+                    if exists(src):
+                        os.symlink(os.path.abspath(src), join(vid_dir, f"{i:05d}.jpg"))
 
         log.info(f"[{cls.SOURCE_NAME}] Created {len(vid_frames)} video frame directories in {frames_root}")
         log.info(f"[{cls.SOURCE_NAME}] Video name mapping: {vid_names}")

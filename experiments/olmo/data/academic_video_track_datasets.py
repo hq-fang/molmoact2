@@ -66,6 +66,7 @@ from typing import List, Dict, Optional
 from typing_extensions import TypedDict
 from tqdm import tqdm
 import subprocess
+import tempfile
 import re
 from huggingface_hub import snapshot_download, hf_hub_download
 import datasets
@@ -73,7 +74,7 @@ import datasets
 from olmo.data.dataset import Dataset, VIDEO_DATA_HOME
 from olmo.data.utils import (
     check_output_path, extract_once, extract_tar, extract_zip, maybe_download_and_unzip, maybe_download_file,
-    write_json
+    output_file, output_folder, write_json
 )
 
 log = logging.getLogger(__name__)
@@ -151,37 +152,33 @@ def encode_frames_to_video(frames_dir, output_path, fps, native_fps:int=None,
     end_frame = end_frame + 1 if end_frame is not None else None
     image_files = image_files[start_frame:end_frame]
 
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-
-    # Write a concat demuxer file list for the selected frames
-    filelist_path = output_path + ".filelist.txt"
-    with open(filelist_path, 'w') as f:
-        for img in image_files:
-            f.write(f"file '{img}'\n")
-
-    cmd = [
-        "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-r", str(fps),
-        "-i", filelist_path,
-        "-c:v", "libopenh264",
-        "-b:v", "4M",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        output_path,
-    ]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        with tempfile.NamedTemporaryFile('w', suffix=".txt") as filelist, output_file(output_path) as temporary:
+            # Write a concat demuxer file list for the selected frames
+            for img in image_files:
+                filelist.write(f"file '{os.path.abspath(img)}'\n")
+            filelist.flush()
+            cmd = [
+                "ffmpeg", "-y",
+                "-f", "concat",
+                "-safe", "0",
+                "-r", str(fps),
+                "-i", filelist.name,
+                "-c:v", "libopenh264",
+                "-b:v", "4M",
+                "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart",
+                temporary,
+            ]
+            subprocess.run(cmd, check=True, capture_output=True, text=True)
         return output_path
     except subprocess.CalledProcessError as e:
         log.error(f"ffmpeg failed for {frames_dir}: {e.stderr}")
         return None
-    except FileNotFoundError:
-        raise RuntimeError("ffmpeg not found")
-    finally:
-        if exists(filelist_path):
-            os.remove(filelist_path)
+    except FileNotFoundError as e:
+        if e.filename == "ffmpeg":
+            raise RuntimeError("ffmpeg not found") from e
+        raise
 
 def _encode_frames_to_video_worker(kwargs):
     """Multiprocessing worker for encode_frames_to_video."""
@@ -194,13 +191,13 @@ def _encode_frames_to_video_worker(kwargs):
 
 def extract_frames(video_path, out_folder):
     """Extract all frames from a video to JPEG files using ffmpeg."""
-    os.makedirs(out_folder, exist_ok=True)
-    cmd = [
-        "ffmpeg", "-y",
-        "-i", video_path,
-        os.path.join(out_folder, "frame_%05d.jpg"),
-    ]
-    subprocess.run(cmd, check=True, capture_output=True)
+    with output_folder(out_folder) as temporary:
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", video_path,
+            os.path.join(temporary, "frame_%05d.jpg"),
+        ]
+        subprocess.run(cmd, check=True, capture_output=True)
 
 def _extract_frames_worker(kwargs):
     """Unpacks tuple for multiprocessing. Returns (video_path, success, error)."""

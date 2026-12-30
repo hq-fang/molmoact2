@@ -53,7 +53,7 @@ def _zip(name):
 
 
 def test_failed_download_leaves_nothing_and_is_tried_again(tmp_path, monkeypatch):
-    target = tmp_path / "data" / "file.json"
+    target = tmp_path / "data" / "file.txt"
     _serve(monkeypatch, _Response(b"not found", 404), _Response(b"half", length=10), _Response(b"complete"))
 
     with pytest.raises(requests.HTTPError):
@@ -190,6 +190,84 @@ def test_extract_once(name, archive, tmp_path, monkeypatch):
     (tmp_path / "folder" / "a.txt").unlink()
     utils.extract_once(str(path), str(tmp_path))
     assert not (tmp_path / "folder" / "a.txt").exists()
+
+
+@pytest.mark.parametrize(("download", "archive"), DOWNLOADS)
+def test_two_processes_can_extract_the_same_archive(download, archive, tmp_path, monkeypatch):
+    _serve(monkeypatch, _Response(archive), _Response(archive))
+    name = "_unpack_tar" if download is utils.maybe_download_and_untar else "_unpack_zip"
+    unpack = getattr(utils, name)
+
+    def other_process_is_faster(path, location):
+        unpack(path, location)
+        monkeypatch.setattr(utils, name, unpack)
+        download(str(tmp_path), URL, "folder")
+
+    monkeypatch.setattr(utils, name, other_process_is_faster)
+    download(str(tmp_path), URL, "folder")
+    assert (tmp_path / "folder" / "a.txt").exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["folder"]
+
+
+def test_leftovers_of_a_killed_process_do_not_count_as_the_data(tmp_path, monkeypatch):
+    for name in (".download-1", ".unpacking-1", ".tmp-1"):
+        (tmp_path / name).mkdir()
+    _serve(monkeypatch, _Response(_zip("a.txt")))
+    utils.maybe_download_and_unzip(str(tmp_path), URL)
+    assert (tmp_path / "a.txt").exists()
+
+
+PAGE = b"\n<!DOCTYPE html><html><body>Please log in</body></html>"
+
+
+@pytest.mark.parametrize(("name", "bad", "good"), [
+    ("a.zip", PAGE, _zip("a.txt")), ("a.zip", _zip("a.txt")[:-9], _zip("a.txt")),
+    ("a.tar.gz", PAGE, _tar("a.txt")), ("a.csv", PAGE, b"v,[1.0:2.0]\n"), ("a.json", PAGE, b"{}"),
+    ("a.json", b'{"half": ', b'{"half": 1}'), ("a.jsonl", b'{}\n{"half"', b"{}\n{}\n"),
+    ("a.parquet", PAGE, b"PAR1 data PAR1"), ("a.parquet", b"PAR1 da", b"PAR1 data PAR1"), ("a.parquet", b"", b"PAR1PAR1"),
+])
+def test_page_or_half_file_is_not_kept(name, bad, good, tmp_path, monkeypatch):
+    _serve(monkeypatch, _Response(bad), _Response(good))
+    with pytest.raises(ValueError, match=f"did not send {name}"):
+        utils.maybe_download_file(URL, str(tmp_path / name))
+    assert list(tmp_path.iterdir()) == []
+    utils.maybe_download_file(URL, str(tmp_path / name))
+    assert (tmp_path / name).read_bytes() == good
+
+
+@pytest.mark.parametrize("link", ["symlink_to", "hardlink_to"])
+def test_output_file_replaces_a_link_and_keeps_no_half_file(link, tmp_path):
+    outside, path = tmp_path / "outside.txt", tmp_path / "data" / "file.txt"
+    outside.write_text("keep")
+    path.parent.mkdir()
+    getattr(path, link)(outside)
+    with pytest.raises(OSError, match="cut off"), utils.output_file(str(path)) as temporary:
+        Path(temporary).write_text("half")
+        raise OSError("cut off")
+    assert path.read_text() == "keep"
+    with utils.output_file(str(path)) as temporary:
+        Path(temporary).write_text("new")
+    assert (path.read_text(), path.is_symlink(), outside.read_text()) == ("new", False, "keep")
+    assert list(path.parent.iterdir()) == [path]
+
+
+def test_extract_once_does_not_write_its_mark_through_a_link(tmp_path):
+    (tmp_path / "a.zip").write_bytes(_zip("a.txt"))
+    (tmp_path / "a.zip.extracted").symlink_to(tmp_path / "outside")
+    utils.extract_once(str(tmp_path / "a.zip"), str(tmp_path / "data"))
+    assert not (tmp_path / "outside").exists()
+    assert not (tmp_path / "a.zip.extracted").is_symlink()
+
+
+def test_files_are_only_written_under_a_new_name():
+    """Every file is opened as `temporary`, the name that `output_file` or `output_folder` gives."""
+    folder = Path(utils.__file__).parent
+    for name in MODULES:
+        text = (folder / name).read_text()
+        written = re.findall(r"\bopen\(([^()]*(?:\([^()]*\))?[^()]*), *['\"][wax]b?['\"]", text)
+        # The Koala metadata goes to a new folder, see _install_koala_meta
+        assert {w for w in written if not w.startswith("join(staging, ")} <= {"temporary"}, name
+        assert not re.search(r"\.touch\(|\.write_text\(|\.write_bytes\(|to_csv\((?!temporary)|imwrite\((?!temporary)", text), name
 
 
 def test_archives_are_only_unpacked_by_the_checked_functions():

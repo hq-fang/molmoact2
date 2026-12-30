@@ -19,6 +19,7 @@ import numpy as np
 import datasets
 
 from olmo.data.dataset import DatasetBase, DATA_HOME, VIDEO_DATA_HOME, Dataset
+from olmo.data.utils import output_file
 from olmo.util import set_example_style
 from olmo.data.dataset import DatasetBase, DATA_HOME, VIDEO_DATA_HOME
 from olmo.util import set_example_style, split_into_groups
@@ -324,7 +325,7 @@ def _load_cache_from_disk(cache_path):
 def _save_cache_to_disk(cache_path, cache):
     """Save video path cache to disk."""
     try:
-        with open(cache_path, "wb") as f:
+        with output_file(cache_path) as temporary, open(temporary, "wb") as f:
             pickle.dump(cache, f)
         logging.debug(f"Saved {len(cache)} video paths to cache: {cache_path}")
     except Exception as e:
@@ -678,7 +679,7 @@ class Molmo2VideoPoint(DatasetBase):
 
         preprocessed_path = _get_video_point_preprocessed_path(cls.LOCAL_NAME)
         if preprocessed_path:
-            with open(preprocessed_path, "wb") as f:
+            with output_file(preprocessed_path) as temporary, open(temporary, "wb") as f:
                 pickle.dump(rows_with_clips, f)
             logging.info(f"Saved {len(rows_with_clips)} preprocessed rows to {preprocessed_path}")
 

@@ -5717,7 +5717,7 @@ class How2QA(DatasetBase):
         errors = Counter()
         clip_to_question = defaultdict(list)
         for row in data.itertuples(index=False):
-            start, end = eval(row[1].replace(':', ','))
+            start, end = ast.literal_eval(row[1].replace(':', ','))
             if start >= end:
                 errors["invalid_clip"] += 1
                 continue

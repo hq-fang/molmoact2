@@ -1,3 +1,4 @@
+import ast
 import gzip
 import json
 import logging
@@ -849,7 +850,7 @@ class MMMU(Dataset):
             style=style
         )
         if mc:
-            options = eval(ex["options"])
+            options = ast.literal_eval(ex["options"])
             if not self.use_multi_image and sum((re.match("<img='(.*?)'>", opt) is not None) for opt in options) > 1:
                 # Following LLaVa, don't use any images if there are multiple images paths
                 # I think the rationale is that this means the image are answer-options

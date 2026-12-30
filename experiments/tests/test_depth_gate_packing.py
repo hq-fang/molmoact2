@@ -67,3 +67,21 @@ def test_padding_belongs_to_no_example(subsegment_ids, slots, expected_mean, wit
 
     assert members.any(dim=1).tolist() == slots
     torch.testing.assert_close(MolmoAct2._mean_depth_gate([gate, gate], members), torch.tensor(expected_mean))
+
+
+@pytest.mark.parametrize("packed", [True, False])
+@pytest.mark.parametrize(
+    "device",
+    ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA"))],
+)
+def test_gated_values_keep_their_dtype_under_autocast(device, packed):
+    values = torch.randn(1, 6, 8, device=device, dtype=torch.bfloat16)
+    depth_mask = torch.arange(6, device=device)[None] % 3 == 2
+    subsegment_ids = torch.tensor([[0, 0, 0, INC, INC, INC]], device=device) if packed else None
+    with torch.autocast(device, dtype=torch.bfloat16):
+        members = MolmoAct2._depth_gate_example_members(subsegment_ids, None)
+        gate = torch.full((1, 2 if packed else 1), 0.25, device=device, dtype=torch.bfloat16)
+        gated = values * MolmoAct2._depth_gate_scale(gate, depth_mask, members, values)
+
+    assert gated.dtype == torch.bfloat16
+    torch.testing.assert_close(gated, torch.where(depth_mask[..., None], values * 0.25, values))

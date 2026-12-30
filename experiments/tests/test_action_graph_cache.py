@@ -16,7 +16,7 @@ class _Graph:
 def _manager(monkeypatch):
     captured = []
 
-    def capture(fn, device, after_warmup=None):
+    def capture(fn, stream, after_warmup=None):
         captured.append(int(static[-1].trajectory.shape[0]))
         output = torch.zeros_like(static[-1].trajectory)
         return _Graph(static[-1], output), output
@@ -27,6 +27,7 @@ def _manager(monkeypatch):
         static.append(SimpleNamespace(trajectory=inputs.trajectory.clone()))
         return static[-1]
 
+    monkeypatch.setattr(torch.cuda, "Stream", lambda device=None: SimpleNamespace(device=device))
     monkeypatch.setattr(inference, "_capture_cuda_graph", capture)
     monkeypatch.setattr(inference, "_clone_static_inputs", clone)
     monkeypatch.setattr(inference, "_copy_inputs_", lambda dst, src: dst.trajectory.copy_(src.trajectory))

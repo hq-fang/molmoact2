@@ -888,7 +888,8 @@ class MolmoAct2(Molmo2):
             token_gate = gate.expand(mask.shape)
         else:
             token_gate = (example_members.to(device=like.device, dtype=like.dtype) * gate.unsqueeze(1)).sum(dim=-1)
-        scale = torch.where(mask, token_gate, torch.ones_like(token_gate))
+        # Autocast computes the sum in float32, and a float32 factor would turn the keys and values into float32.
+        scale = torch.where(mask, token_gate, torch.ones_like(token_gate)).to(dtype=like.dtype)
         return scale.view(*mask.shape, *([1] * (like.ndim - 2)))
 
     def _apply_depth_gate_to_layer_states(
